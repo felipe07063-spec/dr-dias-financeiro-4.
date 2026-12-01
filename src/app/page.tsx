@@ -361,6 +361,7 @@ export default function Home() {
   const [walletMeta, setWalletMeta] = useState<WalletInfo | null>(null);
   const [members, setMembers] = useState<WalletMember[]>([]);
   const [inviteCode, setInviteCode] = useState("");
+  const [familyJoinCode, setFamilyJoinCode] = useState("");
 
   const [transactions, setTransactions] = useState<Tx[]>([]);
   const [futureBills, setFutureBills] = useState<FutureBill[]>([]);
@@ -371,14 +372,12 @@ export default function Home() {
 
   const [activeView, setActiveView] = useState<ViewId>("home");
 
-  // Lançamento financeiro
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [kind, setKind] = useState<"expense" | "income">("expense");
   const [category, setCategory] = useState("Alimentação");
   const [filter, setFilter] = useState<"all" | "income" | "expense">("all");
 
-  // Contas futuras + parcelamento + recorrência
   const [billDescription, setBillDescription] = useState("");
   const [billAmount, setBillAmount] = useState("");
   const [billCategory, setBillCategory] = useState("Contas");
@@ -387,11 +386,9 @@ export default function Home() {
   const [billIsTotalAmount, setBillIsTotalAmount] = useState(true);
   const [billRecurring, setBillRecurring] = useState(false);
 
-  // Limite por categoria
   const [limitCategory, setLimitCategory] = useState("Restaurantes");
   const [limitValue, setLimitValue] = useState("");
 
-  // Metas (curto, médio, longo prazo)
   const [goalTitle, setGoalTitle] = useState("");
   const [goalHorizon, setGoalHorizon] = useState<"short" | "medium" | "long">("short");
   const [goalTarget, setGoalTarget] = useState("");
@@ -399,7 +396,6 @@ export default function Home() {
   const [goalDeadline, setGoalDeadline] = useState("");
   const [goalDepositInputs, setGoalDepositInputs] = useState<Record<string, string>>({});
 
-  // Gol G4 1.0 EA111
   const [odometerInput, setOdometerInput] = useState("");
   const [plateInput, setPlateInput] = useState("");
   const [fuelAmount, setFuelAmount] = useState("");
@@ -414,7 +410,6 @@ export default function Home() {
   const [maintKmInterval, setMaintKmInterval] = useState("5000");
   const [maintMonthsInterval, setMaintMonthsInterval] = useState("6");
 
-  // Histórico e Chat IA Viva
   const [selectedMonth, setSelectedMonth] = useState(monthNow);
   const [message, setMessage] = useState("");
   const [assistantLoading, setAssistantLoading] = useState(false);
@@ -425,11 +420,10 @@ export default function Home() {
   const [chatHistory, setChatHistory] = useState<AdvisorMessage[]>([
     {
       role: "assistant",
-      text: "Oi! Estou acompanhando seus lançamentos, metas e o Gol G4. Pode perguntar onde cortar gastos, quanto investir por mês ou pedir para registrar um gasto ou abastecimento.",
+      text: "Oi! Estou acompanhando seus lançamentos, metas e o Gol G4. Pode me perguntar onde cortar gastos, quanto investir por mês ou pedir para registrar um gasto ou abastecimento.",
     },
   ]);
 
-  // Configurações da carteira + telefone do membro
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [walletNameInput, setWalletNameInput] = useState(DEFAULT_SETTINGS.walletDisplayName);
   const [expenseLimitInput, setExpenseLimitInput] = useState("3.000,00");
@@ -666,28 +660,41 @@ export default function Home() {
     } else {
       const createdId = String(data);
       setWalletId(createdId);
-      setNotice("Carteira criada. Compartilhe o código de convite na aba Família ou Ajustes.");
+      setNotice("Carteira criada. Compartilhe o código de convite na aba Família.");
       await loadAllWalletData(createdId, sessionUser.id);
+    }
+    setBusy(false);
+  }
+
+  async function joinWalletByCode(codeToUse: string, clearAfter?: () => void) {
+    const cleanCode = codeToUse.trim().toUpperCase();
+    if (!supabase || !cleanCode) {
+      setNotice("Digite o código de convite da carteira.");
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    const { error } = await supabase.rpc("join_family_wallet", {
+      invite_code_input: cleanCode,
+    });
+    if (error) {
+      setNotice(error.message);
+    } else {
+      if (clearAfter) clearAfter();
+      setNotice("Você entrou na carteira com sucesso.");
+      await loadWallet();
     }
     setBusy(false);
   }
 
   async function joinWallet(e?: FormEvent) {
     if (e) e.preventDefault();
-    if (!supabase || !inviteCode.trim()) return;
-    setBusy(true);
-    setNotice("");
-    const { error } = await supabase.rpc("join_family_wallet", {
-      invite_code_input: inviteCode.trim().toUpperCase(),
-    });
-    if (error) {
-      setNotice(error.message);
-    } else {
-      setInviteCode("");
-      setNotice("Você entrou na carteira.");
-      await loadWallet();
-    }
-    setBusy(false);
+    await joinWalletByCode(inviteCode, () => setInviteCode(""));
+  }
+
+  async function joinFamilyWalletSubmit(e: FormEvent) {
+    e.preventDefault();
+    await joinWalletByCode(familyJoinCode, () => setFamilyJoinCode(""));
   }
 
   const insertTransaction = useCallback(
@@ -1232,7 +1239,6 @@ export default function Home() {
     setBusy(false);
   }
 
-  // Cálculos financeiros
   const income = useMemo(
     () =>
       transactions
@@ -1317,6 +1323,79 @@ export default function Home() {
       }));
   }, [vehicleLogs, vehicle.current_odometer]);
 
+  const topNotifications = useMemo(() => {
+    const list: { id: string; tone: "danger" | "warning"; text: string }[] = [];
+
+    if (settings.expenseLimit > 0) {
+      const pct = (currentMonthExpense / settings.expenseLimit) * 100;
+      if (pct >= 100) {
+        list.push({
+          id: "monthly-limit-exceeded",
+          tone: "danger",
+          text: `Teto mensal estourado: você gastou ${money(currentMonthExpense)} de ${money(settings.expenseLimit)} (${Math.round(pct)}%).`,
+        });
+      } else if (pct >= 80) {
+        list.push({
+          id: "monthly-limit-near",
+          tone: "warning",
+          text: `Atenção ao teto mensal: você já usou ${Math.round(pct)}% (${money(currentMonthExpense)} de ${money(settings.expenseLimit)}).`,
+        });
+      }
+    }
+
+    categoryLimits.forEach((lim) => {
+      const spent = currentMonthTx
+        .filter((t) => t.kind === "expense" && t.category === lim.category)
+        .reduce((acc, t) => acc + Number(t.amount), 0);
+      if (lim.monthly_limit > 0) {
+        const pct = (spent / Number(lim.monthly_limit)) * 100;
+        if (pct >= 100) {
+          list.push({
+            id: `cat-over-${lim.id}`,
+            tone: "danger",
+            text: `Limite de ${lim.category} atingido/excedido: ${money(spent)} de ${money(lim.monthly_limit)}.`,
+          });
+        } else if (pct >= 80) {
+          list.push({
+            id: `cat-warn-${lim.id}`,
+            tone: "warning",
+            text: `${lim.category} em ${Math.round(pct)}% do limite mensal (${money(spent)} de ${money(lim.monthly_limit)}).`,
+          });
+        }
+      }
+    });
+
+    if (settings.showAgentBanner && urgentBills.length > 0) {
+      list.push({
+        id: "urgent-bills",
+        tone: "warning",
+        text: `Contas próximas do vencimento: ${urgentBills
+          .map((b) => `${b.description} (${money(Number(b.amount))} · ${b.due_date})`)
+          .join(" | ")}`,
+      });
+    }
+
+    maintenanceAlerts
+      .filter((m) => m.alert.status !== "ok")
+      .forEach((m) => {
+        list.push({
+          id: `maint-${m.log.id}`,
+          tone: m.alert.status === "overdue" ? "danger" : "warning",
+          text: `Gol G4 · ${m.log.description}: ${m.alert.label}.`,
+        });
+      });
+
+    return list;
+  }, [
+    settings.expenseLimit,
+    settings.showAgentBanner,
+    currentMonthExpense,
+    categoryLimits,
+    currentMonthTx,
+    urgentBills,
+    maintenanceAlerts,
+  ]);
+
   const vehicleTotalSpent = useMemo(
     () => vehicleLogs.reduce((acc, l) => acc + Number(l.amount), 0),
     [vehicleLogs]
@@ -1367,7 +1446,27 @@ export default function Home() {
     [historyTx]
   );
 
-  // Voz (SpeechRecognition)
+  function buildLocalFallbackReply(prompt: string): string {
+    const monthlySurplus = currentMonthIncome - currentMonthExpense;
+    const topCatLine =
+      expenseByCategory.length > 0
+        ? expenseByCategory
+            .slice(0, 3)
+            .map(([c, v]) => `${c} (${money(v)})`)
+            .join(", ")
+        : "nenhuma despesa registrada neste mês";
+
+    return [
+      `Resumo atual (${monthNow}): saldo acumulado de ${money(balance)}, entradas no mês de ${money(currentMonthIncome)} e gastos de ${money(currentMonthExpense)} (teto: ${money(settings.expenseLimit)}).`,
+      `Maiores categorias do mês: ${topCatLine}.`,
+      monthlySurplus > 0
+        ? `Sobrou ${money(monthlySurplus)} no mês: você pode direcionar parte disso para reserva de curto prazo (liquidez diária) e o restante para metas de médio/longo prazo.`
+        : `No mês atual os gastos estão ${money(Math.abs(monthlySurplus))} acima/no limite das entradas — vale focar em cortar excessos antes de novos aportes.`,
+      `Contas em aberto: ${openBills.length} (${money(openBillsTotal)}). Veículo: ${vehicle.name} com ${Number(vehicle.current_odometer || 0).toLocaleString("pt-BR")} km.`,
+      `Nota: a rota /api/advisor respondeu indisponível ou sem chave configurada no servidor, então esta análise foi gerada localmente com seus dados. (Pergunta: "${prompt}")`,
+    ].join("\n\n");
+  }
+
   function toggleVoice() {
     if (isListening) {
       recognitionRef.current?.stop();
@@ -1408,7 +1507,6 @@ export default function Home() {
     }
   }
 
-  // Consultor IA com tratamento robusto de erro
   async function askAdvisor(promptText?: string) {
     const textToSend = (promptText ?? message).trim();
     if (!textToSend || assistantLoading) return;
@@ -1466,13 +1564,10 @@ export default function Home() {
       }
 
       if (!res.ok) {
-        const errMsg =
-          parsed.error ||
-          parsed.message ||
-          `Falha na resposta da IA (código ${res.status}). Verifique a rota /api/advisor e a chave da API.`;
+        const fallbackReply = buildLocalFallbackReply(textToSend);
         setChatHistory((prev) => [
           ...prev,
-          { role: "assistant", text: `Não consegui concluir: ${errMsg}` },
+          { role: "assistant", text: fallbackReply },
         ]);
       } else {
         let replyText =
@@ -1506,14 +1601,11 @@ export default function Home() {
 
         setChatHistory((prev) => [...prev, { role: "assistant", text: replyText }]);
       }
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : "Erro de conexão";
+    } catch {
+      const fallbackReply = buildLocalFallbackReply(textToSend);
       setChatHistory((prev) => [
         ...prev,
-        {
-          role: "assistant",
-          text: `Erro ao falar com o consultor: ${detail}. Confira se /api/advisor está ativa e sem erros no servidor.`,
-        },
+        { role: "assistant", text: fallbackReply },
       ]);
     } finally {
       setAssistantLoading(false);
@@ -1717,6 +1809,20 @@ export default function Home() {
         </div>
 
         <main className="content-area">
+          {topNotifications.length > 0 && (
+            <div className="top-alerts-stack" aria-live="polite">
+              {topNotifications.map((item) => (
+                <div
+                  key={item.id}
+                  className={`top-alert-bar ${item.tone}`}
+                >
+                  <AlertTriangle size={17} />
+                  <span>{item.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {notice && (
             <div className="notice-banner" role="status">
               <span>{notice}</span>
@@ -1727,21 +1833,6 @@ export default function Home() {
               >
                 Fechar
               </button>
-            </div>
-          )}
-
-          {settings.showAgentBanner && urgentBills.length > 0 && (
-            <div className="alert-banner">
-              <AlertTriangle size={18} />
-              <div>
-                <strong>Contas próximas do vencimento:</strong>{" "}
-                {urgentBills
-                  .map(
-                    (b) =>
-                      `${b.description} (${money(Number(b.amount))} · ${b.due_date})`
-                  )
-                  .join(" | ")}
-              </div>
             </div>
           )}
 
@@ -2658,22 +2749,45 @@ export default function Home() {
                 <h2>Família e membros da carteira</h2>
               </div>
 
-              <div className="panel-card">
-                <h3>Código de convite</h3>
-                <div className="invite-box">
-                  <code className="invite-code">
-                    {walletMeta?.invite_code || "Sem código disponível"}
-                  </code>
-                  {walletMeta?.invite_code && (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={copyInviteCode}
-                    >
-                      {copiedCode ? <Check size={15} /> : <Copy size={15} />}
-                      <span>{copiedCode ? "Copiado" : "Copiar"}</span>
+              <div className="two-col-grid">
+                <div className="panel-card">
+                  <h3>Código da sua carteira</h3>
+                  <p className="muted small">
+                    Envie este código para outra pessoa entrar na mesma carteira.
+                  </p>
+                  <div className="invite-box mt-12">
+                    <code className="invite-code">
+                      {walletMeta?.invite_code || "Sem código disponível"}
+                    </code>
+                    {walletMeta?.invite_code && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={copyInviteCode}
+                      >
+                        {copiedCode ? <Check size={15} /> : <Copy size={15} />}
+                        <span>{copiedCode ? "Copiado" : "Copiar"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="panel-card">
+                  <h3>Entrar em outra carteira por código</h3>
+                  <p className="muted small">
+                    Cole o código de convite de uma carteira familiar para participar.
+                  </p>
+                  <form onSubmit={joinFamilyWalletSubmit} className="inline-form mt-12">
+                    <input
+                      type="text"
+                      placeholder="Digite o código (ex: FAM123)"
+                      value={familyJoinCode}
+                      onChange={(e) => setFamilyJoinCode(e.target.value)}
+                    />
+                    <button type="submit" className="btn-primary" disabled={busy}>
+                      Entrar
                     </button>
-                  )}
+                  </form>
                 </div>
               </div>
 
@@ -2928,7 +3042,36 @@ export default function Home() {
           width: 100%;
           max-width: 1180px;
           margin: 0 auto;
-          padding: 24px;
+          padding: 20px 24px 28px;
+        }
+
+        .top-alerts-stack {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          margin-bottom: 14px;
+        }
+
+        .top-alert-bar {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 10px 14px;
+          border-radius: 12px;
+          font-size: 0.88rem;
+          font-weight: 500;
+        }
+
+        .top-alert-bar.warning {
+          background: var(--warn-soft);
+          color: var(--warn);
+          border: 1px solid var(--warn);
+        }
+
+        .top-alert-bar.danger {
+          background: var(--danger-soft);
+          color: var(--danger);
+          border: 1px solid var(--danger);
         }
 
         .view-section {
@@ -3227,8 +3370,7 @@ export default function Home() {
           color: var(--danger);
         }
 
-        .notice-banner,
-        .alert-banner {
+        .notice-banner {
           display: flex;
           align-items: center;
           justify-content: space-between;
@@ -3237,19 +3379,9 @@ export default function Home() {
           border-radius: 12px;
           margin-bottom: 14px;
           font-size: 0.9rem;
-        }
-
-        .notice-banner {
           background: var(--dollar-soft);
           color: var(--dollar-text-on-soft);
           border: 1px solid var(--dollar-primary);
-        }
-
-        .alert-banner {
-          background: var(--warn-soft);
-          color: var(--warn);
-          border: 1px solid var(--warn);
-          justify-content: flex-start;
         }
 
         .chat-card {
