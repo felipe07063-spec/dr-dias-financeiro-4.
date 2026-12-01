@@ -197,10 +197,21 @@ const daysUntilDate = (yyyyMmDd: string): number => {
 };
 
 const addMonthsToDate = (baseDateStr: string, monthsToAdd: number): string => {
-  const [y, m, d] = baseDateStr.split("-").map(Number);
-  const dt = new Date(y || 2026, (m || 1) - 1 + monthsToAdd, d || 1);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(
-    dt.getDate()
+  const [year, month, day] = baseDateStr.split("-").map(Number);
+  if (!year || !month || !day || !Number.isFinite(monthsToAdd)) return baseDateStr;
+
+  // Usa o primeiro dia do mês de destino e limita o dia ao último dia válido.
+  // Ex.: 31/01 + 1 mês = 28/02 (ou 29/02 em ano bissexto), sem avançar para março.
+  const targetMonth = new Date(year, month - 1 + Math.trunc(monthsToAdd), 1);
+  const lastDay = new Date(
+    targetMonth.getFullYear(),
+    targetMonth.getMonth() + 1,
+    0
+  ).getDate();
+  const safeDay = Math.min(day, lastDay);
+
+  return `${targetMonth.getFullYear()}-${String(targetMonth.getMonth() + 1).padStart(2, "0")}-${String(
+    safeDay
   ).padStart(2, "0")}`;
 };
 
@@ -813,17 +824,26 @@ export default function Home() {
       !window.confirm(
         `Confirmar pagamento de "${bill.description}" no valor de ${money(Number(bill.amount))}?`
       )
-    ) {
-      return;
-    }
+    ) return;
 
     setBusy(true);
-    const { error } = await supabase.rpc("pay_future_bill", { p_bill_id: bill.id });
-    if (error) {
-      setNotice(error.message);
-    } else {
+    let paymentCompleted = false;
+
+    try {
+      const { error: paymentError } = await supabase.rpc("pay_future_bill", {
+        p_bill_id: bill.id,
+      });
+
+      if (paymentError) {
+        setNotice(`Erro ao registrar pagamento: ${paymentError.message}`);
+        return;
+      }
+
+      paymentCompleted = true;
+      let recurrenceError: string | null = null;
+
       if (bill.is_recurring) {
-        await supabase.from("future_bills").insert({
+        const { error } = await supabase.from("future_bills").insert({
           wallet_id: walletId,
           description: bill.description,
           amount: Number(bill.amount),
@@ -832,15 +852,35 @@ export default function Home() {
           is_recurring: true,
           created_by: sessionUser?.id,
         });
+        if (error) recurrenceError = error.message;
       }
+
       await loadAllWalletData(walletId, sessionUser?.id);
+
+      if (recurrenceError) {
+        setNotice(
+          `Pagamento registrado, mas a próxima recorrência NÃO foi agendada. Erro: ${recurrenceError}`
+        );
+      } else {
+        setNotice(
+          bill.is_recurring
+            ? "Conta paga e próxima recorrência agendada para o mês que vem."
+            : "Conta paga e lançada como despesa."
+        );
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Erro inesperado.";
       setNotice(
-        bill.is_recurring
-          ? "Conta paga e próxima recorrência agendada para o mês que vem."
-          : "Conta paga e lançada como despesa."
+        paymentCompleted
+          ? `Pagamento registrado, mas ocorreu um erro ao finalizar a operação: ${message}`
+          : `Não foi possível confirmar o pagamento: ${message}`
       );
+      if (paymentCompleted) {
+        await loadAllWalletData(walletId, sessionUser?.id);
+      }
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   async function deleteFutureBill(id: string) {
@@ -989,8 +1029,11 @@ export default function Home() {
       type: "gasoline" | "ethanol";
       pricePerLiter?: number;
       km?: number;
-    }) => {
-      if (!supabase || !walletId || !Number.isFinite(val) || val <= 0) return;
+    }): Promise<"success" | "partial" | "error"> => {
+      if (!supabase || !walletId || !Number.isFinite(val) || val <= 0) {
+        setNotice("Não foi possível registrar: confira a conexão e o valor do abastecimento.");
+        return "error";
+      }
 
       const unitPrice =
         pricePerLiter && pricePerLiter > 0
@@ -998,61 +1041,84 @@ export default function Home() {
           : type === "gasoline"
           ? parseBRLAmount(fuelPricePerLiter) || 5.89
           : parseBRLAmount(ethanolPricePerLiter) || 4.09;
-
       const liters = unitPrice > 0 ? Number((val / unitPrice).toFixed(2)) : null;
       const fuelName = type === "gasoline" ? "Gasolina" : "Etanol";
       const desc = liters
         ? `Gol G4 · ${fuelName} (${liters.toString().replace(".", ",")}L)`
         : `Gol G4 · ${fuelName}`;
 
-      const { data: txData, error: txError } = await supabase
-        .from("transactions")
-        .insert({
+      try {
+        const { data: txData, error: txError } = await supabase
+          .from("transactions")
+          .insert({
+            wallet_id: walletId,
+            description: desc,
+            amount: val,
+            kind: "expense",
+            category: "Combustível",
+            created_by: sessionUser?.id,
+          })
+          .select("id")
+          .single();
+
+        if (txError || !txData?.id) {
+          setNotice(`Erro ao salvar a despesa de combustível: ${txError?.message || "ID do lançamento não retornado."}`);
+          return "error";
+        }
+
+        const resolvedKm =
+          km && km > 0 ? Math.round(km) : Number(vehicle.current_odometer) || null;
+        const { error: logError } = await supabase.from("vehicle_logs").insert({
           wallet_id: walletId,
+          transaction_id: txData.id,
+          log_type: "fuel",
           description: desc,
           amount: val,
-          kind: "expense",
-          category: "Combustível",
-          created_by: sessionUser?.id,
-        })
-        .select("id")
-        .single();
+          odometer_km: resolvedKm,
+          fuel_type: type,
+          price_per_liter: unitPrice,
+          liters,
+        });
 
-      if (txError) {
-        setNotice(txError.message);
-        return;
+        if (logError) {
+          const { error: rollbackError } = await supabase
+            .from("transactions")
+            .delete()
+            .eq("id", txData.id);
+          setNotice(
+            rollbackError
+              ? `Falha ao salvar o histórico do abastecimento: ${logError.message}. A despesa também não pôde ser desfeita: ${rollbackError.message}`
+              : `Falha ao salvar o histórico do abastecimento. A despesa criada foi desfeita. ${logError.message}`
+          );
+          return "error";
+        }
+
+        if (resolvedKm && resolvedKm > 0) {
+          const { error: vehicleError } = await supabase.from("vehicles").upsert(
+            {
+              wallet_id: walletId,
+              name: vehicle.name || DEFAULT_VEHICLE.name,
+              year: 2008,
+              engine: DEFAULT_VEHICLE.engine,
+              current_odometer: resolvedKm,
+              plate: vehicle.plate || null,
+            },
+            { onConflict: "wallet_id" }
+          );
+          await loadAllWalletData(walletId, sessionUser?.id);
+          if (vehicleError) {
+            setNotice(`Abastecimento e despesa registrados, mas não foi possível atualizar a quilometragem: ${vehicleError.message}`);
+            return "partial";
+          }
+        } else {
+          await loadAllWalletData(walletId, sessionUser?.id);
+        }
+        return "success";
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Erro inesperado.";
+        setNotice(`Erro ao registrar abastecimento: ${message}`);
+        return "error";
       }
-
-      const resolvedKm =
-        km && km > 0 ? Math.round(km) : Number(vehicle.current_odometer) || null;
-
-      await supabase.from("vehicle_logs").insert({
-        wallet_id: walletId,
-        transaction_id: txData.id,
-        log_type: "fuel",
-        description: desc,
-        amount: val,
-        odometer_km: resolvedKm,
-        fuel_type: type,
-        price_per_liter: unitPrice,
-        liters,
-      });
-
-      if (resolvedKm && resolvedKm > 0) {
-        await supabase.from("vehicles").upsert(
-          {
-            wallet_id: walletId,
-            name: vehicle.name || DEFAULT_VEHICLE.name,
-            year: 2008,
-            engine: DEFAULT_VEHICLE.engine,
-            current_odometer: resolvedKm,
-            plate: vehicle.plate || null,
-          },
-          { onConflict: "wallet_id" }
-        );
-      }
-
-      await loadAllWalletData(walletId, sessionUser?.id);
     },
     [
       walletId,
@@ -1072,15 +1138,22 @@ export default function Home() {
       return;
     }
     setBusy(true);
-    await registerFuel({
-      val,
-      type: fuelType,
-      pricePerLiter: parseBRLAmount(fuelPricePerLiter),
-      km: Number(fuelOdometer) || undefined,
-    });
-    setFuelAmount("");
-    setNotice("Abastecimento registrado e lançado como despesa em Combustível.");
-    setBusy(false);
+    try {
+      const result = await registerFuel({
+        val,
+        type: fuelType,
+        pricePerLiter: parseBRLAmount(fuelPricePerLiter),
+        km: Number(fuelOdometer) || undefined,
+      });
+      if (result === "success") {
+        setFuelAmount("");
+        setNotice("Abastecimento registrado e lançado como despesa em Combustível.");
+      } else if (result === "partial") {
+        setFuelAmount("");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   const registerMaintenance = useCallback(
@@ -1096,59 +1169,87 @@ export default function Home() {
       km?: number;
       addKm?: number;
       addMonths?: number;
-    }) => {
-      if (!supabase || !walletId || !desc.trim() || !Number.isFinite(val) || val <= 0) return;
-
-      const { data: txData, error: txError } = await supabase
-        .from("transactions")
-        .insert({
-          wallet_id: walletId,
-          description: `Gol G4 · ${desc.trim()}`,
-          amount: val,
-          kind: "expense",
-          category: "Veículo",
-          created_by: sessionUser?.id,
-        })
-        .select("id")
-        .single();
-
-      if (txError) {
-        setNotice(txError.message);
-        return;
+    }): Promise<"success" | "partial" | "error"> => {
+      if (!supabase || !walletId || !desc.trim() || !Number.isFinite(val) || val <= 0) {
+        setNotice("Não foi possível registrar: confira a conexão, o serviço e o valor da manutenção.");
+        return "error";
       }
 
-      const baseKm = km && km > 0 ? Math.round(km) : Number(vehicle.current_odometer) || 0;
-      const nextKm =
-        addKm && addKm > 0 && baseKm > 0 ? baseKm + Math.round(addKm) : null;
-      const nextDate =
-        addMonths && addMonths > 0 ? addMonthsToDate(today(), Math.round(addMonths)) : null;
-
-      await supabase.from("vehicle_logs").insert({
-        wallet_id: walletId,
-        transaction_id: txData.id,
-        log_type: "maintenance",
-        description: desc.trim(),
-        amount: val,
-        odometer_km: baseKm > 0 ? baseKm : null,
-        next_due_km: nextKm,
-        next_due_date: nextDate,
-      });
-
-      if (baseKm > 0) {
-        await supabase.from("vehicles").upsert(
-          {
+      try {
+        const { data: txData, error: txError } = await supabase
+          .from("transactions")
+          .insert({
             wallet_id: walletId,
-            name: vehicle.name || DEFAULT_VEHICLE.name,
-            year: 2008,
-            engine: DEFAULT_VEHICLE.engine,
-            current_odometer: baseKm,
-            plate: vehicle.plate || null,
-          },
-          { onConflict: "wallet_id" }
-        );
-      }
+            description: `Gol G4 · ${desc.trim()}`,
+            amount: val,
+            kind: "expense",
+            category: "Veículo",
+            created_by: sessionUser?.id,
+          })
+          .select("id")
+          .single();
 
-      await loadAllWalletData(walletId, sessionUser?.id);
+        if (txError || !txData?.id) {
+          setNotice(`Erro ao salvar a despesa da manutenção: ${txError?.message || "ID do lançamento não retornado."}`);
+          return "error";
+        }
+
+        const baseKm = km && km > 0 ? Math.round(km) : Number(vehicle.current_odometer) || 0;
+        const nextKm = addKm && addKm > 0 && baseKm > 0 ? baseKm + Math.round(addKm) : null;
+        const nextDate = addMonths && addMonths > 0
+          ? addMonthsToDate(today(), Math.round(addMonths))
+          : null;
+
+        const { error: logError } = await supabase.from("vehicle_logs").insert({
+          wallet_id: walletId,
+          transaction_id: txData.id,
+          log_type: "maintenance",
+          description: desc.trim(),
+          amount: val,
+          odometer_km: baseKm > 0 ? baseKm : null,
+          next_due_km: nextKm,
+          next_due_date: nextDate,
+        });
+
+        if (logError) {
+          const { error: rollbackError } = await supabase
+            .from("transactions")
+            .delete()
+            .eq("id", txData.id);
+          setNotice(
+            rollbackError
+              ? `Falha ao salvar o histórico da manutenção: ${logError.message}. A despesa também não pôde ser desfeita: ${rollbackError.message}`
+              : `Falha ao salvar o histórico da manutenção. A despesa criada foi desfeita. ${logError.message}`
+          );
+          return "error";
+        }
+
+        if (baseKm > 0) {
+          const { error: vehicleError } = await supabase.from("vehicles").upsert(
+            {
+              wallet_id: walletId,
+              name: vehicle.name || DEFAULT_VEHICLE.name,
+              year: 2008,
+              engine: DEFAULT_VEHICLE.engine,
+              current_odometer: baseKm,
+              plate: vehicle.plate || null,
+            },
+            { onConflict: "wallet_id" }
+          );
+          await loadAllWalletData(walletId, sessionUser?.id);
+          if (vehicleError) {
+            setNotice(`Manutenção e despesa registradas, mas não foi possível atualizar a quilometragem: ${vehicleError.message}`);
+            return "partial";
+          }
+        } else {
+          await loadAllWalletData(walletId, sessionUser?.id);
+        }
+        return "success";
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Erro inesperado.";
+        setNotice(`Erro ao registrar manutenção: ${message}`);
+        return "error";
+      }
     },
     [walletId, sessionUser?.id, vehicle, loadAllWalletData]
   );
@@ -1161,16 +1262,25 @@ export default function Home() {
       return;
     }
     setBusy(true);
-    await registerMaintenance({
-      desc: maintDesc,
-      val,
-      km: Number(maintOdometer) || undefined,
-      addKm: Number(maintKmInterval) || undefined,
-      addMonths: Number(maintMonthsInterval) || undefined,
-    });
-    setMaintAmount("");
-    setNotice("Manutenção salva, despesa lançada e próximo alerta calculado.");
-    setBusy(false);
+    try {
+      const result = await registerMaintenance({
+        desc: maintDesc,
+        val,
+        km: Number(maintOdometer) || undefined,
+        addKm: Number(maintKmInterval) || undefined,
+        addMonths: Number(maintMonthsInterval) || undefined,
+      });
+      if (result === "success") {
+        setMaintAmount("");
+        setMaintDesc("");
+        setNotice("Manutenção salva, despesa lançada e próximo alerta calculado.");
+      } else if (result === "partial") {
+        setMaintAmount("");
+        setMaintDesc("");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   function applyMaintenancePreset(
@@ -1495,26 +1605,32 @@ const txCat =
       if (action.tool === "add_fuel_log") {
         const val = Number(action.args.amount);
         if (!val || val <= 0) return null;
-        await registerFuel({
+        const result = await registerFuel({
           val,
           type: action.args.fuelType === "ethanol" ? "ethanol" : "gasoline",
           pricePerLiter: action.args.pricePerLiter,
           km: action.args.odometerKm,
         });
-        return `Abastecimento de ${money(val)} registrado no Gol G4 e em Combustível.`;
+        if (result === "error") return "Não consegui registrar o abastecimento. Confira o aviso exibido no aplicativo.";
+        return result === "partial"
+          ? `Abastecimento de ${money(val)} registrado, mas houve falha ao atualizar a quilometragem.`
+          : `Abastecimento de ${money(val)} registrado no Gol G4 e em Combustível.`;
       }
 
       if (action.tool === "add_maintenance_log") {
         const val = Number(action.args.amount);
         if (!val || val <= 0) return null;
-        await registerMaintenance({
+        const result = await registerMaintenance({
           desc: action.args.description || "Manutenção EA111",
           val,
           km: action.args.odometerKm,
           addKm: action.args.addKmInterval ?? 5000,
           addMonths: action.args.addMonthsInterval ?? 6,
         });
-        return `Manutenção "${action.args.description}" (${money(val)}) salva com próximo alerta.`;
+        if (result === "error") return "Não consegui registrar a manutenção. Confira o aviso exibido no aplicativo.";
+        return result === "partial"
+          ? `Manutenção (${money(val)}) registrada, mas houve falha ao atualizar a quilometragem.`
+          : `Manutenção "${action.args.description}" (${money(val)}) salva com próximo alerta.`;
       }
 
       if (action.tool === "create_goal") {
