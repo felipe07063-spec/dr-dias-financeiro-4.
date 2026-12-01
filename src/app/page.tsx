@@ -1478,9 +1478,11 @@ export default function Home() {
         const val = Number(action.args.amount);
         if (!val || val <= 0) return null;
         const txKind = action.args.kind === "income" ? "income" : "expense";
-        const txCat = categories.includes(action.args.category)
-          ? action.args.category
-          : "Outros";
+       const requestedCategory = action.args.category;
+const txCat =
+  requestedCategory && categories.includes(requestedCategory)
+    ? requestedCategory
+    : "Outros";
         await insertTransaction({
           desc: action.args.description || "Lançamento via consultor",
           val,
