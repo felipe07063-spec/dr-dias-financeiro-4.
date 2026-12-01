@@ -31,26 +31,12 @@ import {
   Pencil,
   CheckCircle2,
   AlertTriangle,
+  Download,
   Fuel,
   Wrench,
-  LogOut,
-  Plus,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-
-export type AdvisorMessage = {
-  role: "user" | "assistant";
-  text: string;
-};
-
-type AdvisorAction = {
-  type?: "add_transaction" | "add_fuel";
-  description?: string;
-  amount?: number;
-  kind?: "income" | "expense";
-  category?: string;
-  fuel_type?: "gasoline" | "ethanol";
-};
+import { AdvisorMessage, AdvisorToolAction } from "@/lib/financial-advisor";
 
 type Tx = {
   id: string;
@@ -159,26 +145,6 @@ type AppSettings = {
 
 type MaintenanceStatus = "ok" | "warning" | "overdue";
 
-interface SpeechRecognitionAlternativeLike {
-  transcript: string;
-}
-interface SpeechRecognitionResultLike {
-  0: SpeechRecognitionAlternativeLike;
-}
-interface SpeechRecognitionEventLike {
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-}
-
 const DEFAULT_SETTINGS: AppSettings = {
   walletDisplayName: "Carteira da família",
   expenseLimit: 3000,
@@ -201,11 +167,7 @@ const money = (n: number) =>
   Number(n || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const parseBRLAmount = (raw: string): number => {
-  const cleaned = raw
-    .trim()
-    .replace(/\s+/g, "")
-    .replace(/\./g, "")
-    .replace(",", ".");
+  const cleaned = raw.trim().replace(/\s+/g, "").replace(/\./g, "").replace(",", ".");
   const value = Number(cleaned);
   return Number.isFinite(value) ? value : NaN;
 };
@@ -361,7 +323,6 @@ export default function Home() {
   const [walletMeta, setWalletMeta] = useState<WalletInfo | null>(null);
   const [members, setMembers] = useState<WalletMember[]>([]);
   const [inviteCode, setInviteCode] = useState("");
-  const [familyJoinCode, setFamilyJoinCode] = useState("");
 
   const [transactions, setTransactions] = useState<Tx[]>([]);
   const [futureBills, setFutureBills] = useState<FutureBill[]>([]);
@@ -372,12 +333,14 @@ export default function Home() {
 
   const [activeView, setActiveView] = useState<ViewId>("home");
 
+  // Lançamento financeiro
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [kind, setKind] = useState<"expense" | "income">("expense");
   const [category, setCategory] = useState("Alimentação");
   const [filter, setFilter] = useState<"all" | "income" | "expense">("all");
 
+  // Contas futuras + parcelamento + recorrência
   const [billDescription, setBillDescription] = useState("");
   const [billAmount, setBillAmount] = useState("");
   const [billCategory, setBillCategory] = useState("Contas");
@@ -386,9 +349,11 @@ export default function Home() {
   const [billIsTotalAmount, setBillIsTotalAmount] = useState(true);
   const [billRecurring, setBillRecurring] = useState(false);
 
+  // Limite por categoria
   const [limitCategory, setLimitCategory] = useState("Restaurantes");
   const [limitValue, setLimitValue] = useState("");
 
+  // Metas (curto, médio, longo prazo)
   const [goalTitle, setGoalTitle] = useState("");
   const [goalHorizon, setGoalHorizon] = useState<"short" | "medium" | "long">("short");
   const [goalTarget, setGoalTarget] = useState("");
@@ -396,6 +361,7 @@ export default function Home() {
   const [goalDeadline, setGoalDeadline] = useState("");
   const [goalDepositInputs, setGoalDepositInputs] = useState<Record<string, string>>({});
 
+  // Gol G4 1.0 EA111
   const [odometerInput, setOdometerInput] = useState("");
   const [plateInput, setPlateInput] = useState("");
   const [fuelAmount, setFuelAmount] = useState("");
@@ -410,20 +376,22 @@ export default function Home() {
   const [maintKmInterval, setMaintKmInterval] = useState("5000");
   const [maintMonthsInterval, setMaintMonthsInterval] = useState("6");
 
+  // Histórico e Chat IA Viva
   const [selectedMonth, setSelectedMonth] = useState(monthNow);
   const [message, setMessage] = useState("");
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const [chatHistory, setChatHistory] = useState<AdvisorMessage[]>([
     {
       role: "assistant",
-      text: "Oi! Estou acompanhando seus lançamentos, metas e o Gol G4. Pode me perguntar onde cortar gastos, quanto investir por mês ou pedir para registrar um gasto ou abastecimento.",
+      text: "Oi! Já estou acompanhando seus lançamentos, metas e o Gol G4. Pode me perguntar onde cortar gastos, o que investir no curto ou longo prazo, ou pedir para eu lançar um gasto ou abastecimento.",
     },
   ]);
 
+  // Configurações da carteira + telefone do membro
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [walletNameInput, setWalletNameInput] = useState(DEFAULT_SETTINGS.walletDisplayName);
   const [expenseLimitInput, setExpenseLimitInput] = useState("3.000,00");
@@ -435,6 +403,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
+  // Carrega tema salvo
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -445,7 +414,7 @@ export default function Home() {
         document.documentElement.setAttribute("data-theme", "light");
       }
     } catch {
-      document.documentElement.setAttribute("data-theme", "light");
+      // ignora erro de leitura
     }
   }, []);
 
@@ -463,6 +432,7 @@ export default function Home() {
     [theme]
   );
 
+  // Auth listener
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true);
@@ -493,100 +463,103 @@ export default function Home() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatHistory, assistantLoading]);
 
-  const loadAllWalletData = useCallback(async (id: string, userId?: string) => {
-    if (!supabase) return;
+  const loadAllWalletData = useCallback(
+    async (id: string, userId?: string) => {
+      if (!supabase) return;
 
-    const [
-      walletRes,
-      membersRes,
-      txRes,
-      billsRes,
-      limitsRes,
-      goalsRes,
-      vehicleRes,
-      logsRes,
-    ] = await Promise.all([
-      supabase.from("wallets").select("*").eq("id", id).maybeSingle(),
-      supabase.from("wallet_members").select("user_id, phone, role").eq("wallet_id", id),
-      supabase
-        .from("transactions")
-        .select("*")
-        .eq("wallet_id", id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("future_bills")
-        .select("*")
-        .eq("wallet_id", id)
-        .order("due_date", { ascending: true }),
-      supabase.from("category_limits").select("*").eq("wallet_id", id),
-      supabase
-        .from("savings_goals")
-        .select("*")
-        .eq("wallet_id", id)
-        .order("created_at", { ascending: false }),
-      supabase.from("vehicles").select("*").eq("wallet_id", id).maybeSingle(),
-      supabase
-        .from("vehicle_logs")
-        .select("*")
-        .eq("wallet_id", id)
-        .order("created_at", { ascending: false }),
-    ]);
+      const [
+        walletRes,
+        membersRes,
+        txRes,
+        billsRes,
+        limitsRes,
+        goalsRes,
+        vehicleRes,
+        logsRes,
+      ] = await Promise.all([
+        supabase.from("wallets").select("*").eq("id", id).maybeSingle(),
+        supabase.from("wallet_members").select("user_id, phone, role").eq("wallet_id", id),
+        supabase
+          .from("transactions")
+          .select("*")
+          .eq("wallet_id", id)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("future_bills")
+          .select("*")
+          .eq("wallet_id", id)
+          .order("due_date", { ascending: true }),
+        supabase.from("category_limits").select("*").eq("wallet_id", id),
+        supabase
+          .from("savings_goals")
+          .select("*")
+          .eq("wallet_id", id)
+          .order("created_at", { ascending: false }),
+        supabase.from("vehicles").select("*").eq("wallet_id", id).maybeSingle(),
+        supabase
+          .from("vehicle_logs")
+          .select("*")
+          .eq("wallet_id", id)
+          .order("created_at", { ascending: false }),
+      ]);
 
-    if (walletRes.data) {
-      const w = walletRes.data as WalletInfo;
-      setWalletMeta(w);
-      const expLim = Number(w.expense_limit) > 0 ? Number(w.expense_limit) : 3000;
-      const incTgt = Number(w.income_target) > 0 ? Number(w.income_target) : 5000;
-      const alertDays =
-        typeof w.bill_alert_days === "number" && w.bill_alert_days >= 0
-          ? w.bill_alert_days
-          : 5;
-      const showBanner =
-        typeof w.show_agent_banner === "boolean" ? w.show_agent_banner : true;
-      const displayName = w.name?.trim() || DEFAULT_SETTINGS.walletDisplayName;
+      if (walletRes.data) {
+        const w = walletRes.data as WalletInfo;
+        setWalletMeta(w);
+        const expLim = Number(w.expense_limit) > 0 ? Number(w.expense_limit) : 3000;
+        const incTgt = Number(w.income_target) > 0 ? Number(w.income_target) : 5000;
+        const alertDays =
+          typeof w.bill_alert_days === "number" && w.bill_alert_days >= 0
+            ? w.bill_alert_days
+            : 5;
+        const showBanner =
+          typeof w.show_agent_banner === "boolean" ? w.show_agent_banner : true;
+        const displayName = w.name?.trim() || DEFAULT_SETTINGS.walletDisplayName;
 
-      const nextSettings: AppSettings = {
-        walletDisplayName: displayName,
-        expenseLimit: expLim,
-        incomeTarget: incTgt,
-        billAlertDays: alertDays,
-        showAgentBanner: showBanner,
-      };
-      setSettings(nextSettings);
-      setWalletNameInput(displayName);
-      setExpenseLimitInput(expLim.toLocaleString("pt-BR", { minimumFractionDigits: 2 }));
-      setIncomeTargetInput(incTgt.toLocaleString("pt-BR", { minimumFractionDigits: 2 }));
-      setBillAlertDaysInput(String(alertDays));
-      setShowAgentBannerInput(showBanner);
-    } else {
-      setWalletMeta({ id });
-    }
+        const nextSettings: AppSettings = {
+          walletDisplayName: displayName,
+          expenseLimit: expLim,
+          incomeTarget: incTgt,
+          billAlertDays: alertDays,
+          showAgentBanner: showBanner,
+        };
+        setSettings(nextSettings);
+        setWalletNameInput(displayName);
+        setExpenseLimitInput(expLim.toLocaleString("pt-BR", { minimumFractionDigits: 2 }));
+        setIncomeTargetInput(incTgt.toLocaleString("pt-BR", { minimumFractionDigits: 2 }));
+        setBillAlertDaysInput(String(alertDays));
+        setShowAgentBannerInput(showBanner);
+      } else {
+        setWalletMeta({ id });
+      }
 
-    if (membersRes.data) {
-      const mList = membersRes.data as WalletMember[];
-      setMembers(mList);
-      const mine = mList.find((m) => m.user_id === userId);
-      if (mine?.phone) setMyPhoneInput(mine.phone);
-    }
+      if (membersRes.data) {
+        const mList = membersRes.data as WalletMember[];
+        setMembers(mList);
+        const mine = mList.find((m) => m.user_id === userId);
+        if (mine?.phone) setMyPhoneInput(mine.phone);
+      }
 
-    if (!txRes.error) setTransactions((txRes.data || []) as Tx[]);
-    if (!billsRes.error) setFutureBills((billsRes.data || []) as FutureBill[]);
-    if (!limitsRes.error) setCategoryLimits((limitsRes.data || []) as CategoryLimit[]);
-    if (!goalsRes.error) setGoals((goalsRes.data || []) as SavingsGoal[]);
+      if (!txRes.error) setTransactions((txRes.data || []) as Tx[]);
+      if (!billsRes.error) setFutureBills((billsRes.data || []) as FutureBill[]);
+      if (!limitsRes.error) setCategoryLimits((limitsRes.data || []) as CategoryLimit[]);
+      if (!goalsRes.error) setGoals((goalsRes.data || []) as SavingsGoal[]);
 
-    if (vehicleRes.data) {
-      const v = vehicleRes.data as VehicleInfo;
-      setVehicle(v);
-      setOdometerInput(String(v.current_odometer || 0));
-      setFuelOdometer(String(v.current_odometer || ""));
-      setMaintOdometer(String(v.current_odometer || ""));
-      setPlateInput(v.plate || "");
-    } else {
-      setVehicle(DEFAULT_VEHICLE);
-    }
+      if (vehicleRes.data) {
+        const v = vehicleRes.data as VehicleInfo;
+        setVehicle(v);
+        setOdometerInput(String(v.current_odometer || 0));
+        setFuelOdometer(String(v.current_odometer || ""));
+        setMaintOdometer(String(v.current_odometer || ""));
+        setPlateInput(v.plate || "");
+      } else {
+        setVehicle(DEFAULT_VEHICLE);
+      }
 
-    if (!logsRes.error) setVehicleLogs((logsRes.data || []) as VehicleLog[]);
-  }, []);
+      if (!logsRes.error) setVehicleLogs((logsRes.data || []) as VehicleLog[]);
+    },
+    []
+  );
 
   const loadWallet = useCallback(async () => {
     if (!supabase || !sessionUser) return;
@@ -618,13 +591,14 @@ export default function Home() {
     }
   }, [sessionUser, loadWallet]);
 
+  // Auth & Carteira
   async function authSubmit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setNotice("");
 
     if (!supabase) {
-      setNotice("Configure o Supabase nas variáveis de ambiente.");
+      setNotice("Configure o Supabase seguindo o arquivo LEIA-ME.md.");
       setBusy(false);
       return;
     }
@@ -642,14 +616,6 @@ export default function Home() {
     setBusy(false);
   }
 
-  async function signOut() {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setWalletId("");
-    setWalletMeta(null);
-    setNotice("Sessão encerrada.");
-  }
-
   async function createWallet() {
     if (!supabase || !sessionUser) return;
     setBusy(true);
@@ -660,43 +626,31 @@ export default function Home() {
     } else {
       const createdId = String(data);
       setWalletId(createdId);
-      setNotice("Carteira criada. Compartilhe o código de convite na aba Família.");
+      setNotice("Carteira criada. Compartilhe o código de convite na aba Ajustes.");
       await loadAllWalletData(createdId, sessionUser.id);
-    }
-    setBusy(false);
-  }
-
-  async function joinWalletByCode(codeToUse: string, clearAfter?: () => void) {
-    const cleanCode = codeToUse.trim().toUpperCase();
-    if (!supabase || !cleanCode) {
-      setNotice("Digite o código de convite da carteira.");
-      return;
-    }
-    setBusy(true);
-    setNotice("");
-    const { error } = await supabase.rpc("join_family_wallet", {
-      invite_code_input: cleanCode,
-    });
-    if (error) {
-      setNotice(error.message);
-    } else {
-      if (clearAfter) clearAfter();
-      setNotice("Você entrou na carteira com sucesso.");
-      await loadWallet();
     }
     setBusy(false);
   }
 
   async function joinWallet(e?: FormEvent) {
     if (e) e.preventDefault();
-    await joinWalletByCode(inviteCode, () => setInviteCode(""));
+    if (!supabase || !inviteCode.trim()) return;
+    setBusy(true);
+    setNotice("");
+    const { error } = await supabase.rpc("join_family_wallet", {
+      invite_code_input: inviteCode.trim().toUpperCase(),
+    });
+    if (error) {
+      setNotice(error.message);
+    } else {
+      setInviteCode("");
+      setNotice("Você entrou na carteira.");
+      await loadWallet();
+    }
+    setBusy(false);
   }
 
-  async function joinFamilyWalletSubmit(e: FormEvent) {
-    e.preventDefault();
-    await joinWalletByCode(familyJoinCode, () => setFamilyJoinCode(""));
-  }
-
+  // Lançamentos
   const insertTransaction = useCallback(
     async ({
       desc,
@@ -794,19 +748,13 @@ export default function Home() {
     }
   }
 
+  // Contas futuras + Parcelamento + Recorrência
   async function addFutureBill(e: FormEvent) {
     e.preventDefault();
     const rawVal = parseBRLAmount(billAmount);
     const installments = Math.max(1, Math.min(60, Number(billInstallments) || 1));
 
-    if (
-      !supabase ||
-      !walletId ||
-      !billDescription.trim() ||
-      !Number.isFinite(rawVal) ||
-      rawVal <= 0 ||
-      !billDueDate
-    ) {
+    if (!supabase || !walletId || !billDescription.trim() || !Number.isFinite(rawVal) || rawVal <= 0 || !billDueDate) {
       setNotice("Confira os dados da conta a pagar.");
       return;
     }
@@ -905,6 +853,7 @@ export default function Home() {
     }
   }
 
+  // Limites por categoria
   async function saveCategoryLimit(e: FormEvent) {
     e.preventDefault();
     const val = parseBRLAmount(limitValue);
@@ -939,6 +888,7 @@ export default function Home() {
     }
   }
 
+  // Metas de curto, médio e longo prazo
   async function addGoal(e: FormEvent) {
     e.preventDefault();
     const target = parseBRLAmount(goalTarget);
@@ -1002,6 +952,7 @@ export default function Home() {
     }
   }
 
+  // Gol G4 1.0 EA111
   async function saveVehicleProfile(e: FormEvent) {
     e.preventDefault();
     if (!supabase || !walletId) return;
@@ -1039,7 +990,7 @@ export default function Home() {
       pricePerLiter?: number;
       km?: number;
     }) => {
-      if (!supabase || !walletId || !Number.isFinite(val) || val <= 0) return null;
+      if (!supabase || !walletId || !Number.isFinite(val) || val <= 0) return;
 
       const unitPrice =
         pricePerLiter && pricePerLiter > 0
@@ -1069,7 +1020,7 @@ export default function Home() {
 
       if (txError) {
         setNotice(txError.message);
-        return null;
+        return;
       }
 
       const resolvedKm =
@@ -1092,8 +1043,8 @@ export default function Home() {
           {
             wallet_id: walletId,
             name: vehicle.name || DEFAULT_VEHICLE.name,
-            year: vehicle.year || 2008,
-            engine: vehicle.engine || DEFAULT_VEHICLE.engine,
+            year: 2008,
+            engine: DEFAULT_VEHICLE.engine,
             current_odometer: resolvedKm,
             plate: vehicle.plate || null,
           },
@@ -1102,14 +1053,13 @@ export default function Home() {
       }
 
       await loadAllWalletData(walletId, sessionUser?.id);
-      return desc;
     },
     [
       walletId,
       sessionUser?.id,
-      vehicle,
       fuelPricePerLiter,
       ethanolPricePerLiter,
+      vehicle,
       loadAllWalletData,
     ]
   );
@@ -1118,111 +1068,158 @@ export default function Home() {
     e.preventDefault();
     const val = parseBRLAmount(fuelAmount);
     if (!Number.isFinite(val) || val <= 0) {
-      setNotice("Informe um valor válido para o abastecimento.");
+      setNotice("Informe o valor abastecido (ex: 50).");
       return;
     }
     setBusy(true);
-    const km = Number(fuelOdometer) > 0 ? Number(fuelOdometer) : undefined;
-    const label = await registerFuel({ val, type: fuelType, km });
-    if (label) {
-      setFuelAmount("");
-      setNotice(`${label} registrado.`);
-    }
+    await registerFuel({
+      val,
+      type: fuelType,
+      pricePerLiter: parseBRLAmount(fuelPricePerLiter),
+      km: Number(fuelOdometer) || undefined,
+    });
+    setFuelAmount("");
+    setNotice("Abastecimento registrado e lançado como despesa em Combustível.");
     setBusy(false);
   }
 
-  async function handleMaintenanceSubmit(e: FormEvent) {
-    e.preventDefault();
-    const val = parseBRLAmount(maintAmount);
-    if (!supabase || !walletId || !maintDesc.trim() || !Number.isFinite(val) || val <= 0) {
-      setNotice("Preencha descrição e valor da manutenção.");
-      return;
-    }
+  const registerMaintenance = useCallback(
+    async ({
+      desc,
+      val,
+      km,
+      addKm,
+      addMonths,
+    }: {
+      desc: string;
+      val: number;
+      km?: number;
+      addKm?: number;
+      addMonths?: number;
+    }) => {
+      if (!supabase || !walletId || !desc.trim() || !Number.isFinite(val) || val <= 0) return;
 
-    setBusy(true);
-    const kmNow =
-      Number(maintOdometer) > 0
-        ? Math.round(Number(maintOdometer))
-        : Number(vehicle.current_odometer) || 0;
-    const kmInterval = Math.max(0, Math.round(Number(maintKmInterval) || 0));
-    const monthsInterval = Math.max(0, Math.round(Number(maintMonthsInterval) || 0));
+      const { data: txData, error: txError } = await supabase
+        .from("transactions")
+        .insert({
+          wallet_id: walletId,
+          description: `Gol G4 · ${desc.trim()}`,
+          amount: val,
+          kind: "expense",
+          category: "Veículo",
+          created_by: sessionUser?.id,
+        })
+        .select("id")
+        .single();
 
-    const nextDueKm = kmInterval > 0 ? kmNow + kmInterval : null;
-    const nextDueDate = monthsInterval > 0 ? addMonthsToDate(today(), monthsInterval) : null;
+      if (txError) {
+        setNotice(txError.message);
+        return;
+      }
 
-    const { data: txData, error: txError } = await supabase
-      .from("transactions")
-      .insert({
+      const baseKm = km && km > 0 ? Math.round(km) : Number(vehicle.current_odometer) || 0;
+      const nextKm =
+        addKm && addKm > 0 && baseKm > 0 ? baseKm + Math.round(addKm) : null;
+      const nextDate =
+        addMonths && addMonths > 0 ? addMonthsToDate(today(), Math.round(addMonths)) : null;
+
+      await supabase.from("vehicle_logs").insert({
         wallet_id: walletId,
-        description: `Gol G4 · ${maintDesc.trim()}`,
+        transaction_id: txData.id,
+        log_type: "maintenance",
+        description: desc.trim(),
         amount: val,
-        kind: "expense",
-        category: "Veículo",
-        created_by: sessionUser?.id,
-      })
-      .select("id")
-      .single();
+        odometer_km: baseKm > 0 ? baseKm : null,
+        next_due_km: nextKm,
+        next_due_date: nextDate,
+      });
 
-    if (txError) {
-      setNotice(txError.message);
-      setBusy(false);
-      return;
-    }
-
-    const { error: logError } = await supabase.from("vehicle_logs").insert({
-      wallet_id: walletId,
-      transaction_id: txData.id,
-      log_type: "maintenance",
-      description: maintDesc.trim(),
-      amount: val,
-      odometer_km: kmNow || null,
-      next_due_km: nextDueKm,
-      next_due_date: nextDueDate,
-    });
-
-    if (logError) {
-      setNotice(logError.message);
-    } else {
-      if (kmNow > 0) {
+      if (baseKm > 0) {
         await supabase.from("vehicles").upsert(
           {
             wallet_id: walletId,
             name: vehicle.name || DEFAULT_VEHICLE.name,
-            year: vehicle.year || 2008,
-            engine: vehicle.engine || DEFAULT_VEHICLE.engine,
-            current_odometer: kmNow,
+            year: 2008,
+            engine: DEFAULT_VEHICLE.engine,
+            current_odometer: baseKm,
             plate: vehicle.plate || null,
           },
           { onConflict: "wallet_id" }
         );
       }
-      setMaintAmount("");
+
       await loadAllWalletData(walletId, sessionUser?.id);
-      setNotice("Manutenção registrada com alerta de próxima troca.");
+    },
+    [walletId, sessionUser?.id, vehicle, loadAllWalletData]
+  );
+
+  async function handleMaintSubmit(e: FormEvent) {
+    e.preventDefault();
+    const val = parseBRLAmount(maintAmount);
+    if (!maintDesc.trim() || !Number.isFinite(val) || val <= 0) {
+      setNotice("Informe o serviço e o valor da manutenção.");
+      return;
     }
+    setBusy(true);
+    await registerMaintenance({
+      desc: maintDesc,
+      val,
+      km: Number(maintOdometer) || undefined,
+      addKm: Number(maintKmInterval) || undefined,
+      addMonths: Number(maintMonthsInterval) || undefined,
+    });
+    setMaintAmount("");
+    setNotice("Manutenção salva, despesa lançada e próximo alerta calculado.");
     setBusy(false);
   }
 
-  async function saveSettings(e: FormEvent) {
-    e.preventDefault();
-    if (!supabase || !walletId || !sessionUser) return;
-    const expLim = parseBRLAmount(expenseLimitInput);
-    const incTgt = parseBRLAmount(incomeTargetInput);
-    const alertDays = Math.max(0, Math.min(60, Math.round(Number(billAlertDaysInput) || 5)));
+  function applyMaintenancePreset(
+    presetDesc: string,
+    kmInterval: number,
+    monthsInterval: number
+  ) {
+    setMaintDesc(presetDesc);
+    setMaintKmInterval(String(kmInterval));
+    setMaintMonthsInterval(String(monthsInterval));
+  }
 
+  // Salvar configurações da carteira + telefone
+  async function handleSaveSettings(e: FormEvent) {
+    e.preventDefault();
+    const nextExpenseLimit = parseBRLAmount(expenseLimitInput);
+    const nextIncomeTarget = parseBRLAmount(incomeTargetInput);
+    const nextAlertDays = Number(billAlertDaysInput);
+
+    if (!Number.isFinite(nextExpenseLimit) || nextExpenseLimit <= 0) {
+      setNotice("Informe um teto mensal de despesas maior que zero.");
+      return;
+    }
+    if (!Number.isFinite(nextIncomeTarget) || nextIncomeTarget <= 0) {
+      setNotice("Informe uma meta mensal de receitas maior que zero.");
+      return;
+    }
+    if (!Number.isInteger(nextAlertDays) || nextAlertDays < 0 || nextAlertDays > 60) {
+      setNotice("Os dias de aviso devem ficar entre 0 e 60.");
+      return;
+    }
+
+    if (!supabase || !walletId) return;
     setBusy(true);
+
+    const cleanName = walletNameInput.trim() || DEFAULT_SETTINGS.walletDisplayName;
+
     const { error } = await supabase
       .from("wallets")
       .update({
-        name: walletNameInput.trim() || DEFAULT_SETTINGS.walletDisplayName,
-        expense_limit: Number.isFinite(expLim) && expLim > 0 ? expLim : 3000,
-        income_target: Number.isFinite(incTgt) && incTgt > 0 ? incTgt : 5000,
-        bill_alert_days: alertDays,
+        name: cleanName,
+        expense_limit: nextExpenseLimit,
+        income_target: nextIncomeTarget,
+        bill_alert_days: nextAlertDays,
         show_agent_banner: showAgentBannerInput,
       })
       .eq("id", walletId);
 
-    if (myPhoneInput.trim()) {
+    if (sessionUser && myPhoneInput.trim()) {
       await supabase
         .from("wallet_members")
         .update({ phone: myPhoneInput.trim() })
@@ -1233,264 +1230,534 @@ export default function Home() {
     if (error) {
       setNotice(error.message);
     } else {
-      await loadAllWalletData(walletId, sessionUser.id);
-      setNotice("Configurações salvas.");
+      await loadAllWalletData(walletId, sessionUser?.id);
+      setNotice("Configurações salvas para toda a carteira.");
     }
     setBusy(false);
   }
 
-  const income = useMemo(
+  function exportTransactionsCSV() {
+    if (transactions.length === 0) {
+      setNotice("Sem lançamentos para exportar.");
+      return;
+    }
+    const header = "Data;Tipo;Categoria;Descricao;Valor";
+    const rows = transactions.map((t) => {
+      const dateStr = new Date(t.created_at).toLocaleDateString("pt-BR");
+      const kindStr = t.kind === "income" ? "Receita" : "Despesa";
+      const safeDesc = `"${t.description.replace(/"/g, '""')}"`;
+      const amountStr = Number(t.amount).toFixed(2).replace(".", ",");
+      return `${dateStr};${kindStr};${t.category};${safeDesc};${amountStr}`;
+    });
+    const csvContent = "\uFEFF" + [header, ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `dr-dias-lancamentos-${today()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setNotice("CSV exportado.");
+  }
+
+  // Cálculos derivados
+  const totals = useMemo(
     () =>
-      transactions
-        .filter((t) => t.kind === "income")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
+      transactions.reduce(
+        (acc, t) => {
+          if (t.kind === "income") acc.income += Number(t.amount);
+          else acc.expense += Number(t.amount);
+          return acc;
+        },
+        { income: 0, expense: 0 }
+      ),
     [transactions]
   );
 
-  const expense = useMemo(
-    () =>
-      transactions
-        .filter((t) => t.kind === "expense")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
-    [transactions]
+  const visible = useMemo(
+    () => transactions.filter((t) => filter === "all" || t.kind === filter),
+    [transactions, filter]
   );
 
-  const balance = income - expense;
-
-  const currentMonthTx = useMemo(
+  const currentMonthTransactions = useMemo(
     () => transactions.filter((t) => toLocalYearMonth(t.created_at) === monthNow),
     [transactions]
   );
 
-  const currentMonthIncome = useMemo(
+  const currentMonthTotals = useMemo(
     () =>
-      currentMonthTx
-        .filter((t) => t.kind === "income")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
-    [currentMonthTx]
+      currentMonthTransactions.reduce(
+        (acc, t) => {
+          if (t.kind === "income") acc.income += Number(t.amount);
+          else acc.expense += Number(t.amount);
+          return acc;
+        },
+        { income: 0, expense: 0 }
+      ),
+    [currentMonthTransactions]
   );
 
-  const currentMonthExpense = useMemo(
-    () =>
-      currentMonthTx
-        .filter((t) => t.kind === "expense")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
-    [currentMonthTx]
-  );
-
-  const expenseByCategory = useMemo(() => {
+  const currentMonthExpenseByCategory = useMemo(() => {
     const map: Record<string, number> = {};
-    currentMonthTx
+    currentMonthTransactions
       .filter((t) => t.kind === "expense")
       .forEach((t) => {
         map[t.category] = (map[t.category] || 0) + Number(t.amount);
       });
-    return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [currentMonthTx]);
+    return map;
+  }, [currentMonthTransactions]);
 
-  const filteredTx = useMemo(() => {
-    if (filter === "all") return transactions;
-    return transactions.filter((t) => t.kind === filter);
-  }, [transactions, filter]);
-
-  const openBills = useMemo(() => futureBills.filter((b) => !b.paid), [futureBills]);
-  const paidBills = useMemo(() => futureBills.filter((b) => b.paid), [futureBills]);
-  const openBillsTotal = useMemo(
-    () => openBills.reduce((acc, b) => acc + Number(b.amount), 0),
-    [openBills]
-  );
-
-  const urgentBills = useMemo(
-    () =>
-      openBills.filter((b) => {
-        const d = daysUntilDate(b.due_date);
-        return d <= settings.billAlertDays;
-      }),
-    [openBills, settings.billAlertDays]
-  );
-
-  const maintenanceAlerts = useMemo(() => {
-    const kmNow = Number(vehicle.current_odometer) || 0;
-    return vehicleLogs
-      .filter((l) => l.log_type === "maintenance" && (l.next_due_km || l.next_due_date))
-      .map((l) => ({
-        log: l,
-        alert: getMaintenanceAlert({
-          currentKm: kmNow,
-          nextDueKm: l.next_due_km,
-          nextDueDate: l.next_due_date,
-        }),
-      }));
-  }, [vehicleLogs, vehicle.current_odometer]);
-
-  const topNotifications = useMemo(() => {
-    const list: { id: string; tone: "danger" | "warning"; text: string }[] = [];
-
-    if (settings.expenseLimit > 0) {
-      const pct = (currentMonthExpense / settings.expenseLimit) * 100;
-      if (pct >= 100) {
-        list.push({
-          id: "monthly-limit-exceeded",
-          tone: "danger",
-          text: `Teto mensal estourado: você gastou ${money(currentMonthExpense)} de ${money(settings.expenseLimit)} (${Math.round(pct)}%).`,
-        });
-      } else if (pct >= 80) {
-        list.push({
-          id: "monthly-limit-near",
-          tone: "warning",
-          text: `Atenção ao teto mensal: você já usou ${Math.round(pct)}% (${money(currentMonthExpense)} de ${money(settings.expenseLimit)}).`,
-        });
-      }
-    }
-
-    categoryLimits.forEach((lim) => {
-      const spent = currentMonthTx
-        .filter((t) => t.kind === "expense" && t.category === lim.category)
-        .reduce((acc, t) => acc + Number(t.amount), 0);
-      if (lim.monthly_limit > 0) {
-        const pct = (spent / Number(lim.monthly_limit)) * 100;
-        if (pct >= 100) {
-          list.push({
-            id: `cat-over-${lim.id}`,
-            tone: "danger",
-            text: `Limite de ${lim.category} atingido/excedido: ${money(spent)} de ${money(lim.monthly_limit)}.`,
-          });
-        } else if (pct >= 80) {
-          list.push({
-            id: `cat-warn-${lim.id}`,
-            tone: "warning",
-            text: `${lim.category} em ${Math.round(pct)}% do limite mensal (${money(spent)} de ${money(lim.monthly_limit)}).`,
-          });
-        }
-      }
-    });
-
-    if (settings.showAgentBanner && urgentBills.length > 0) {
-      list.push({
-        id: "urgent-bills",
-        tone: "warning",
-        text: `Contas próximas do vencimento: ${urgentBills
-          .map((b) => `${b.description} (${money(Number(b.amount))} · ${b.due_date})`)
-          .join(" | ")}`,
-      });
-    }
-
-    maintenanceAlerts
-      .filter((m) => m.alert.status !== "ok")
-      .forEach((m) => {
-        list.push({
-          id: `maint-${m.log.id}`,
-          tone: m.alert.status === "overdue" ? "danger" : "warning",
-          text: `Gol G4 · ${m.log.description}: ${m.alert.label}.`,
-        });
-      });
-
-    return list;
-  }, [
-    settings.expenseLimit,
-    settings.showAgentBanner,
-    currentMonthExpense,
-    categoryLimits,
-    currentMonthTx,
-    urgentBills,
-    maintenanceAlerts,
-  ]);
-
-  const vehicleTotalSpent = useMemo(
-    () => vehicleLogs.reduce((acc, l) => acc + Number(l.amount), 0),
-    [vehicleLogs]
-  );
-
-  const fuelLogs = useMemo(
-    () => vehicleLogs.filter((l) => l.log_type === "fuel"),
-    [vehicleLogs]
-  );
-
-  const ethanolVsGasRecommendation = useMemo(() => {
-    const gas = parseBRLAmount(fuelPricePerLiter);
-    const eth = parseBRLAmount(ethanolPricePerLiter);
-    if (!Number.isFinite(gas) || !Number.isFinite(eth) || gas <= 0 || eth <= 0) {
-      return "Informe preços válidos de gasolina e etanol.";
-    }
-    const ratio = eth / gas;
-    if (ratio <= 0.7) {
-      return `Etanol compensa (${Math.round(ratio * 100)}% do preço da gasolina — abaixo de 70%).`;
-    }
-    return `Gasolina tende a render melhor (${Math.round(ratio * 100)}% do preço da gasolina — acima de 70%).`;
-  }, [fuelPricePerLiter, ethanolPricePerLiter]);
-
-  const availableMonths = useMemo(() => {
-    const set = new Set<string>([monthNow]);
-    transactions.forEach((t) => set.add(toLocalYearMonth(t.created_at)));
-    return Array.from(set).sort().reverse();
-  }, [transactions]);
-
-  const historyTx = useMemo(
+  const monthTransactions = useMemo(
     () => transactions.filter((t) => toLocalYearMonth(t.created_at) === selectedMonth),
     [transactions, selectedMonth]
   );
 
-  const historyIncome = useMemo(
+  const monthTotals = useMemo(
     () =>
-      historyTx
-        .filter((t) => t.kind === "income")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
-    [historyTx]
+      monthTransactions.reduce(
+        (acc, t) => {
+          if (t.kind === "income") acc.income += Number(t.amount);
+          else acc.expense += Number(t.amount);
+          return acc;
+        },
+        { income: 0, expense: 0 }
+      ),
+    [monthTransactions]
   );
 
-  const historyExpense = useMemo(
-    () =>
-      historyTx
-        .filter((t) => t.kind === "expense")
-        .reduce((acc, t) => acc + Number(t.amount), 0),
-    [historyTx]
+  const categoryTotals = useMemo(() => {
+    const result: Record<string, number> = {};
+    monthTransactions
+      .filter((t) => t.kind === "expense")
+      .forEach((t) => {
+        result[t.category] = (result[t.category] || 0) + Number(t.amount);
+      });
+    return Object.entries(result).sort((a, b) => b[1] - a[1]);
+  }, [monthTransactions]);
+
+  const monthlyHistory = useMemo(() => {
+    const grouped: Record<string, { income: number; expense: number; count: number }> = {};
+    transactions.forEach((t) => {
+      const ym = toLocalYearMonth(t.created_at);
+      if (!grouped[ym]) grouped[ym] = { income: 0, expense: 0, count: 0 };
+      if (t.kind === "income") grouped[ym].income += Number(t.amount);
+      else grouped[ym].expense += Number(t.amount);
+      grouped[ym].count += 1;
+    });
+    return Object.entries(grouped).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [transactions]);
+
+  const pendingBills = useMemo(() => futureBills.filter((b) => !b.paid), [futureBills]);
+  const paidBills = useMemo(() => futureBills.filter((b) => b.paid), [futureBills]);
+  const pendingTotal = useMemo(
+    () => pendingBills.reduce((sum, b) => sum + Number(b.amount), 0),
+    [pendingBills]
   );
 
-  function buildLocalFallbackReply(prompt: string): string {
-    const monthlySurplus = currentMonthIncome - currentMonthExpense;
-    const topCatLine =
-      expenseByCategory.length > 0
-        ? expenseByCategory
-            .slice(0, 3)
-            .map(([c, v]) => `${c} (${money(v)})`)
-            .join(", ")
-        : "nenhuma despesa registrada neste mês";
+  // Alertas de manutenção do Gol G4 agrupados por tipo de serviço
+  const maintenanceAlerts = useMemo(() => {
+    const seen = new Set<string>();
+    const items: {
+      id: string;
+      description: string;
+      status: MaintenanceStatus;
+      label: string;
+      nextDueKm?: number | null;
+      nextDueDate?: string | null;
+    }[] = [];
 
-    return [
-      `Resumo atual (${monthNow}): saldo acumulado de ${money(balance)}, entradas no mês de ${money(currentMonthIncome)} e gastos de ${money(currentMonthExpense)} (teto: ${money(settings.expenseLimit)}).`,
-      `Maiores categorias do mês: ${topCatLine}.`,
-      monthlySurplus > 0
-        ? `Sobrou ${money(monthlySurplus)} no mês: você pode direcionar parte disso para reserva de curto prazo (liquidez diária) e o restante para metas de médio/longo prazo.`
-        : `No mês atual os gastos estão ${money(Math.abs(monthlySurplus))} acima/no limite das entradas — vale focar em cortar excessos antes de novos aportes.`,
-      `Contas em aberto: ${openBills.length} (${money(openBillsTotal)}). Veículo: ${vehicle.name} com ${Number(vehicle.current_odometer || 0).toLocaleString("pt-BR")} km.`,
-      `Nota: a rota /api/advisor respondeu indisponível ou sem chave configurada no servidor, então esta análise foi gerada localmente com seus dados. (Pergunta: "${prompt}")`,
-    ].join("\n\n");
+    for (const log of vehicleLogs) {
+      if (log.log_type !== "maintenance") continue;
+      if (!log.next_due_km && !log.next_due_date) continue;
+      const key = log.description.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const alert = getMaintenanceAlert({
+        currentKm: Number(vehicle.current_odometer) || 0,
+        nextDueKm: log.next_due_km,
+        nextDueDate: log.next_due_date,
+      });
+
+      items.push({
+        id: log.id,
+        description: log.description,
+        nextDueKm: log.next_due_km,
+        nextDueDate: log.next_due_date,
+        ...alert,
+      });
+    }
+
+    return items;
+  }, [vehicleLogs, vehicle.current_odometer]);
+
+  const urgentMaintenances = useMemo(
+    () => maintenanceAlerts.filter((m) => m.status !== "ok"),
+    [maintenanceAlerts]
+  );
+
+  const vehicleSpentTotal = useMemo(
+    () => vehicleLogs.reduce((sum, l) => sum + Number(l.amount), 0),
+    [vehicleLogs]
+  );
+
+  const flexSuggestion = useMemo(() => {
+    const g = parseBRLAmount(fuelPricePerLiter);
+    const e = parseBRLAmount(ethanolPricePerLiter);
+    if (!Number.isFinite(g) || !Number.isFinite(e) || g <= 0 || e <= 0) return null;
+    const ratio = e / g;
+    const ethanolWins = ratio <= 0.7;
+    return {
+      ratioPercent: (ratio * 100).toFixed(1),
+      ethanolWins,
+      text: ethanolWins
+        ? `Etanol está a ${(ratio * 100).toFixed(1)}% da gasolina (≤ 70%): compensa abastecer com Etanol.`
+        : `Etanol está a ${(ratio * 100).toFixed(1)}% da gasolina (> 70%): compensa mais Gasolina.`,
+    };
+  }, [fuelPricePerLiter, ethanolPricePerLiter]);
+
+  // Faixa de resumo do topo
+  const statusBanner = useMemo(() => {
+    if (urgentMaintenances.length > 0) {
+      return {
+        tone: "warning" as const,
+        tag: "MANUTENÇÃO DO GOL G4",
+        text: `${urgentMaintenances[0].description}: ${urgentMaintenances[0].label}.`,
+      };
+    }
+
+    const overdue = pendingBills.filter((b) => daysUntilDate(b.due_date) < 0);
+    if (overdue.length > 0) {
+      return {
+        tone: "alert" as const,
+        tag: "CONTA VENCIDA",
+        text: `"${overdue[0].description}" (${money(Number(overdue[0].amount))}) venceu há ${Math.abs(
+          daysUntilDate(overdue[0].due_date)
+        )} dia(s).`,
+      };
+    }
+
+    if (currentMonthTotals.expense > settings.expenseLimit) {
+      return {
+        tone: "alert" as const,
+        tag: "TETO MENSAL",
+        text: `Gastos do mês em ${money(currentMonthTotals.expense)} — acima do limite de ${money(
+          settings.expenseLimit
+        )}.`,
+      };
+    }
+
+    const dueSoon = pendingBills.filter((b) => {
+      const diff = daysUntilDate(b.due_date);
+      return diff >= 0 && diff <= settings.billAlertDays;
+    });
+
+    if (dueSoon.length > 0) {
+      return {
+        tone: "warning" as const,
+        tag: "PRÓXIMOS VENCIMENTOS",
+        text: `${dueSoon.length} conta(s) nos próximos ${settings.billAlertDays} dias: "${
+          dueSoon[0].description
+        }" (${money(Number(dueSoon[0].amount))}).`,
+      };
+    }
+
+    return {
+      tone: "positive" as const,
+      tag: "RESUMO DO MÊS",
+      text: `Entradas de ${money(currentMonthTotals.income)} e saídas de ${money(
+        currentMonthTotals.expense
+      )} (limite ${money(settings.expenseLimit)}).`,
+    };
+  }, [urgentMaintenances, pendingBills, currentMonthTotals, settings]);
+
+  // Executa ações disparadas pela IA no chat
+  const executeAdvisorAction = useCallback(
+    async (action: AdvisorToolAction): Promise<string | null> => {
+      if (action.tool === "add_transaction") {
+        const val = Number(action.args.amount);
+        if (!val || val <= 0) return null;
+        const txKind = action.args.kind === "income" ? "income" : "expense";
+       const requestedCategory = action.args.category;
+const txCat =
+  requestedCategory && categories.includes(requestedCategory)
+    ? requestedCategory
+    : "Outros";
+        await insertTransaction({
+          desc: action.args.description || "Lançamento via consultor",
+          val,
+          txKind,
+          txCategory: txCat,
+        });
+        return `Lancei ${money(val)} em ${txCat} (${action.args.description}).`;
+      }
+
+      if (action.tool === "add_fuel_log") {
+        const val = Number(action.args.amount);
+        if (!val || val <= 0) return null;
+        await registerFuel({
+          val,
+          type: action.args.fuelType === "ethanol" ? "ethanol" : "gasoline",
+          pricePerLiter: action.args.pricePerLiter,
+          km: action.args.odometerKm,
+        });
+        return `Abastecimento de ${money(val)} registrado no Gol G4 e em Combustível.`;
+      }
+
+      if (action.tool === "add_maintenance_log") {
+        const val = Number(action.args.amount);
+        if (!val || val <= 0) return null;
+        await registerMaintenance({
+          desc: action.args.description || "Manutenção EA111",
+          val,
+          km: action.args.odometerKm,
+          addKm: action.args.addKmInterval ?? 5000,
+          addMonths: action.args.addMonthsInterval ?? 6,
+        });
+        return `Manutenção "${action.args.description}" (${money(val)}) salva com próximo alerta.`;
+      }
+
+      if (action.tool === "create_goal") {
+        const target = Number(action.args.targetAmount);
+        if (!supabase || !walletId || !target || target <= 0) return null;
+        await supabase.from("savings_goals").insert({
+          wallet_id: walletId,
+          title: action.args.title || "Nova meta",
+          horizon: action.args.horizon || "short",
+          target_amount: target,
+          current_amount: Number(action.args.initialAmount) || 0,
+        });
+        await loadAllWalletData(walletId, sessionUser?.id);
+        return `Meta "${action.args.title}" criada (${money(target)}).`;
+      }
+
+      return null;
+    },
+    [
+      insertTransaction,
+      registerFuel,
+      registerMaintenance,
+      walletId,
+      sessionUser?.id,
+      loadAllWalletData,
+    ]
+  );
+
+  // Envio para IA com streaming em tempo real
+  const sendPromptToAdvisor = useCallback(
+    async (promptText: string) => {
+      const trimmed = promptText.trim();
+      if (!trimmed || assistantLoading) return;
+
+      const historyBefore = chatHistory;
+      setChatHistory((prev) => [
+        ...prev,
+        { role: "user", text: trimmed },
+        { role: "assistant", text: "" },
+      ]);
+      setMessage("");
+      setAssistantLoading(true);
+
+      const financialContext = {
+        carteira: settings.walletDisplayName,
+        mesAtual: monthNow,
+        metasConfiguradas: {
+          tetoDespesasMes: settings.expenseLimit,
+          metaReceitasMes: settings.incomeTarget,
+        },
+        mesAtualResumo: {
+          receitas: currentMonthTotals.income,
+          despesas: currentMonthTotals.expense,
+          saldoMes: currentMonthTotals.income - currentMonthTotals.expense,
+          gastosPorCategoria: Object.entries(currentMonthExpenseByCategory)
+            .sort((a, b) => b[1] - a[1])
+            .map(([categoria, valor]) => ({ categoria, valor })),
+        },
+        limitesPorCategoria: categoryLimits.map((c) => ({
+          categoria: c.category,
+          limite: Number(c.monthly_limit),
+          gastoMes: currentMonthExpenseByCategory[c.category] || 0,
+        })),
+        acumuladoGeral: {
+          receitas: totals.income,
+          despesas: totals.expense,
+          saldoLiquido: totals.income - totals.expense,
+        },
+        contasFuturasPendentes: pendingBills.slice(0, 6).map((b) => ({
+          descricao: b.description,
+          valor: Number(b.amount),
+          vencimento: b.due_date,
+        })),
+        metasFinanceiras: goals.map((g) => ({
+          titulo: g.title,
+          prazo: g.horizon,
+          guardado: Number(g.current_amount),
+          alvo: Number(g.target_amount),
+        })),
+        veiculoGolG4: {
+          modelo: `${vehicle.name} ${vehicle.year} (${vehicle.engine})`,
+          odometroAtual: vehicle.current_odometer,
+          gastoTotalRegistrado: vehicleSpentTotal,
+          alertasManutencao: maintenanceAlerts,
+        },
+      };
+
+      const actionSummaries: string[] = [];
+
+      try {
+        const res = await fetch("/api/assistant", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: trimmed,
+            history: historyBefore,
+            financialContext,
+          }),
+        });
+
+        if (!res.ok || !res.body) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || "Não foi possível falar com o consultor.");
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamedText = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const raw = line.slice(6).trim();
+            if (!raw) continue;
+
+            const evt = JSON.parse(raw);
+            if (evt.type === "text" && typeof evt.text === "string") {
+              streamedText += evt.text;
+              setChatHistory((prev) => {
+                const copy = [...prev];
+                copy[copy.length - 1] = { role: "assistant", text: streamedText };
+                return copy;
+              });
+            } else if (evt.type === "action") {
+              const summary = await executeAdvisorAction(evt as AdvisorToolAction);
+              if (summary) actionSummaries.push(summary);
+            } else if (evt.type === "error") {
+              throw new Error(evt.text);
+            }
+          }
+        }
+
+        const finalText = [
+          streamedText.trim(),
+          ...actionSummaries.map((s) => `✓ ${s}`),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+
+        setChatHistory((prev) => {
+          const copy = [...prev];
+          copy[copy.length - 1] = {
+            role: "assistant",
+            text: finalText || "Pronto, anotei aqui.",
+          };
+          return copy;
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Erro ao consultar o assistente.";
+        setChatHistory((prev) => {
+          const copy = [...prev];
+          copy[copy.length - 1] = { role: "assistant", text: `Erro: ${msg}` };
+          return copy;
+        });
+      } finally {
+        setAssistantLoading(false);
+      }
+    },
+    [
+      assistantLoading,
+      chatHistory,
+      settings,
+      currentMonthTotals,
+      currentMonthExpenseByCategory,
+      categoryLimits,
+      totals,
+      pendingBills,
+      goals,
+      vehicle,
+      vehicleSpentTotal,
+      maintenanceAlerts,
+      executeAdvisorAction,
+    ]
+  );
+
+  function handleAssistantSubmit(e: FormEvent) {
+    e.preventDefault();
+    void sendPromptToAdvisor(message);
   }
 
-  function toggleVoice() {
+  // Entrada de voz no chat
+  function toggleVoiceInput() {
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
       return;
     }
 
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-    };
-    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    const SpeechRecognitionCtor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+            stop: () => void;
+          };
+          webkitSpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+            stop: () => void;
+          };
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => {
+            lang: string;
+            interimResults: boolean;
+            onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+            onerror: () => void;
+            onend: () => void;
+            start: () => void;
+            stop: () => void;
+          };
+        }
+      ).webkitSpeechRecognition;
 
-    if (!SR) {
-      setNotice("Reconhecimento de voz não disponível neste navegador.");
+    if (!SpeechRecognitionCtor) {
+      setNotice("Seu navegador não suporta ditado por voz.");
       return;
     }
 
-    const rec = new SR();
+    const rec = new SpeechRecognitionCtor();
     rec.lang = "pt-BR";
     rec.interimResults = false;
-    rec.maxAlternatives = 1;
     rec.onresult = (event) => {
-      const spoken = event.results?.[0]?.[0]?.transcript || "";
+      const spoken = event.results[0]?.[0]?.transcript || "";
       if (spoken) {
         setMessage((prev) => (prev ? `${prev} ${spoken}` : spoken));
       }
@@ -1500,250 +1767,209 @@ export default function Home() {
 
     recognitionRef.current = rec;
     setIsListening(true);
-    try {
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
+    rec.start();
   }
 
-  async function askAdvisor(promptText?: string) {
-    const textToSend = (promptText ?? message).trim();
-    if (!textToSend || assistantLoading) return;
+  const monthLabel = useMemo(() => {
+    const d = new Date(`${selectedMonth}-15T12:00:00`);
+    if (Number.isNaN(d.getTime())) return selectedMonth;
+    return d.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  }, [selectedMonth]);
 
-    const nextHistory: AdvisorMessage[] = [
-      ...chatHistory,
-      { role: "user", text: textToSend },
-    ];
-    setChatHistory(nextHistory);
-    if (!promptText) setMessage("");
-    setAssistantLoading(true);
+  function Header({ title, subtitle }: { title: string; subtitle: string }) {
+    return (
+      <div className="page-heading">
+        <div className="heading-main">
+          <div className="eyebrow">{settings.walletDisplayName}</div>
+          <h1>{title}</h1>
+          <p>{subtitle}</p>
+        </div>
 
-    try {
-      const res = await fetch("/api/advisor", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: textToSend,
-          history: nextHistory.slice(-8),
-          context: {
-            balance,
-            currentMonthIncome,
-            currentMonthExpense,
-            expenseLimit: settings.expenseLimit,
-            incomeTarget: settings.incomeTarget,
-            topCategories: expenseByCategory.slice(0, 6),
-            openBillsCount: openBills.length,
-            openBillsTotal,
-            goals,
-            vehicle: {
-              name: vehicle.name,
-              odometer: vehicle.current_odometer,
-              maintenanceAlerts: maintenanceAlerts.map((m) => ({
-                description: m.log.description,
-                status: m.alert.status,
-                label: m.alert.label,
-              })),
-            },
-          },
-        }),
-      });
+        <div className="header-right">
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={() => toggleTheme()}
+          >
+            {theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
+            <span>{theme === "light" ? "Tema preto" : "Tema original"}</span>
+          </button>
 
-      const rawText = await res.text();
-      let parsed: {
-        reply?: string;
-        message?: string;
-        error?: string;
-        action?: AdvisorAction | null;
-      } = {};
+          <div className="user-chip">
+            <span>{sessionUser?.email || "Minha família"}</span>
+          </div>
+        </div>
 
-      try {
-        parsed = rawText ? JSON.parse(rawText) : {};
-      } catch {
-        parsed = { reply: rawText };
-      }
-
-      if (!res.ok) {
-        const fallbackReply = buildLocalFallbackReply(textToSend);
-        setChatHistory((prev) => [
-          ...prev,
-          { role: "assistant", text: fallbackReply },
-        ]);
-      } else {
-        let replyText =
-          parsed.reply ||
-          parsed.message ||
-          "Análise concluída, mas a resposta veio vazia. Tente reformular a pergunta.";
-
-        if (parsed.action?.type === "add_fuel" && parsed.action.amount && parsed.action.amount > 0) {
-          const createdFuel = await registerFuel({
-            val: Number(parsed.action.amount),
-            type: parsed.action.fuel_type === "ethanol" ? "ethanol" : "gasoline",
-          });
-          if (createdFuel) {
-            replyText += `\n\nRegistrado automaticamente: ${createdFuel} por ${money(Number(parsed.action.amount))}.`;
-          }
-        } else if (
-          parsed.action?.type === "add_transaction" &&
-          parsed.action.amount &&
-          parsed.action.amount > 0
-        ) {
-          const createdTx = await insertTransaction({
-            desc: parsed.action.description || "Lançamento via consultor",
-            val: Number(parsed.action.amount),
-            txKind: parsed.action.kind === "income" ? "income" : "expense",
-            txCategory: parsed.action.category || "Outros",
-          });
-          if (createdTx) {
-            replyText += `\n\nLançamento salvo: "${createdTx.description}" (${money(Number(createdTx.amount))}).`;
-          }
-        }
-
-        setChatHistory((prev) => [...prev, { role: "assistant", text: replyText }]);
-      }
-    } catch {
-      const fallbackReply = buildLocalFallbackReply(textToSend);
-      setChatHistory((prev) => [
-        ...prev,
-        { role: "assistant", text: fallbackReply },
-      ]);
-    } finally {
-      setAssistantLoading(false);
-    }
-  }
-
-  function copyInviteCode() {
-    if (!walletMeta?.invite_code) return;
-    void navigator.clipboard?.writeText(walletMeta.invite_code);
-    setCopiedCode(true);
-    window.setTimeout(() => setCopiedCode(false), 1800);
+        {activeView === "home" && settings.showAgentBanner && (
+          <div className={`agent-banner agent-${statusBanner.tone}`}>
+            <div className="agent-banner-top">
+              <span>{statusBanner.tag}</span>
+              <div className="agent-actions">
+                <button
+                  type="button"
+                  className="agent-link"
+                  onClick={() => setActiveView("assistant")}
+                >
+                  Falar com consultor
+                </button>
+              </div>
+            </div>
+            <p>{statusBanner.text}</p>
+          </div>
+        )}
+      </div>
+    );
   }
 
   if (!authReady) {
     return (
-      <div className="app-shell">
-        <div className="auth-box">
-          <p className="muted">Carregando sessão...</p>
-        </div>
-      </div>
+      <main className="auth-screen">
+        <div className="auth-card">Carregando...</div>
+        <style jsx global>{styles}</style>
+      </main>
     );
   }
 
   if (!sessionUser) {
     return (
-      <div className="app-shell">
-        <div className="auth-box">
-          <div className="auth-header">
-            <h1>Carteira &amp; Consultor</h1>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => toggleTheme()}
-              title="Alternar tema"
-            >
-              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
-            </button>
+      <main className="auth-screen">
+        <section className="auth-card">
+          <div className="brand">
+            <div className="brandmark">D</div>
+            <div>
+              <h1>DR DIAS</h1>
+              <p>Finanças da família</p>
+            </div>
           </div>
-          <p className="muted">
-            {authMode === "login"
-              ? "Entre na sua conta para gerenciar lançamentos, contas, metas e o Gol G4."
-              : "Crie sua conta para iniciar sua carteira."}
-          </p>
 
-          <form onSubmit={authSubmit} className="stack-form">
-            <input
-              type="email"
-              placeholder="Seu e-mail"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <input
-              type="password"
-              placeholder="Sua senha"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-            <button type="submit" className="btn-primary" disabled={busy}>
+          <div className="auth-intro">
+            <h2>{authMode === "login" ? "Entrar" : "Criar conta"}</h2>
+            <p>Controle de gastos, contas a pagar, metas e o Gol G4.</p>
+          </div>
+
+          <form onSubmit={authSubmit} className="form-stack">
+            <div className="field">
+              <label>E-mail</label>
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="voce@email.com"
+              />
+            </div>
+
+            <div className="field">
+              <label>Senha</label>
+              <input
+                type="password"
+                minLength={6}
+                autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Sua senha"
+              />
+            </div>
+
+            <button className="primary-btn" disabled={busy}>
               {busy
-                ? "Processando..."
+                ? "Aguarde..."
                 : authMode === "login"
                 ? "Entrar"
                 : "Criar conta"}
             </button>
           </form>
 
-          <div className="auth-switch">
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() =>
-                setAuthMode((m) => (m === "login" ? "signup" : "login"))
-              }
-            >
-              {authMode === "login"
-                ? "Não tem conta? Cadastre-se"
-                : "Já tem conta? Entrar"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => setAuthMode(authMode === "login" ? "signup" : "login")}
+          >
+            {authMode === "login"
+              ? "Ainda não tem conta? Cadastre-se"
+              : "Já tem conta? Entrar"}
+          </button>
 
-          {notice && <div className="notice-banner">{notice}</div>}
-        </div>
-      </div>
+          {notice && <div className="notice">{notice}</div>}
+          {!supabase && (
+            <div className="notice">Configure o Supabase seguindo o LEIA-ME.md.</div>
+          )}
+        </section>
+        <style jsx global>{styles}</style>
+      </main>
     );
   }
 
   if (!walletId) {
     return (
-      <div className="app-shell">
-        <div className="auth-box">
-          <div className="auth-header">
-            <h1>Configurar Carteira</h1>
-            <button type="button" className="btn-ghost" onClick={signOut}>
-              <LogOut size={16} />
-            </button>
+      <main className="auth-screen">
+        <section className="auth-card">
+          <div className="brand">
+            <div className="brandmark">D</div>
+            <div>
+              <h1>DR DIAS</h1>
+              <p>Configuração inicial</p>
+            </div>
           </div>
-          <p className="muted">
-            Crie uma nova carteira ou entre com um código de convite existente.
-          </p>
+
+          <div className="auth-intro">
+            <h2>Carteira da família</h2>
+            <p>
+              Crie uma carteira para começar ou digite o código de convite de quem já criou.
+            </p>
+          </div>
 
           <button
             type="button"
-            className="btn-primary full-width"
+            className="primary-btn"
             onClick={createWallet}
             disabled={busy}
           >
-            <Plus size={16} /> Criar nova carteira
+            Criar carteira da família
           </button>
 
-          <form onSubmit={joinWallet} className="inline-form mt-12">
-            <input
-              type="text"
-              placeholder="Código de convite (ex: ABC123)"
-              value={inviteCode}
-              onChange={(e) => setInviteCode(e.target.value)}
-            />
-            <button type="submit" className="btn-secondary" disabled={busy}>
-              Entrar
+          <div className="separator">
+            <span>ou entrar com código</span>
+          </div>
+
+          <form onSubmit={joinWallet} className="form-stack">
+            <div className="field">
+              <label>Código da família</label>
+              <input
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                placeholder="EX: FAM123"
+              />
+            </div>
+            <button type="submit" className="secondary-btn" disabled={busy}>
+              Entrar na carteira
             </button>
           </form>
 
-          {notice && <div className="notice-banner">{notice}</div>}
-        </div>
-      </div>
+          {notice && <div className="notice">{notice}</div>}
+        </section>
+        <style jsx global>{styles}</style>
+      </main>
     );
   }
+
+  const netBalance = totals.income - totals.expense;
+  const monthNet = currentMonthTotals.income - currentMonthTotals.expense;
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand-block">
-          <div className="brand-title">{settings.walletDisplayName}</div>
-          <div className="brand-sub">{sessionUser.email}</div>
+        <div className="brand">
+          <div className="brandmark">D</div>
+          <div>
+            <h1>DR DIAS</h1>
+            <p>Finanças da família</p>
+          </div>
         </div>
 
-        <nav className="nav-list" aria-label="Navegação principal">
+        <nav className="nav-list">
           {navItems.map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -1760,136 +1986,81 @@ export default function Home() {
         <div className="sidebar-footer">
           <button
             type="button"
-            className="btn-ghost full-width"
-            onClick={() => toggleTheme()}
+            className="secondary-btn"
+            onClick={async () => {
+              if (supabase) await supabase.auth.signOut();
+            }}
           >
-            {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
-            <span>{theme === "light" ? "Tema escuro" : "Tema verde dólar"}</span>
-          </button>
-          <button type="button" className="btn-ghost full-width" onClick={signOut}>
-            <LogOut size={16} />
-            <span>Sair</span>
+            Sair da conta
           </button>
         </div>
       </aside>
 
-      <div className="main-column">
-        <header className="mobile-header">
-          <div>
-            <div className="brand-title">{settings.walletDisplayName}</div>
-            <div className="brand-sub">Saldo: {money(balance)}</div>
-          </div>
-          <div className="mobile-header-actions">
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => toggleTheme()}
-              title="Alternar tema"
-            >
-              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
-            </button>
-            <button type="button" className="btn-ghost" onClick={signOut} title="Sair">
-              <LogOut size={16} />
+      <main className="main-content">
+        {notice && (
+          <div className="notice-bar">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice("")}>
+              Fechar
             </button>
           </div>
-        </header>
+        )}
 
-        <div className="mobile-nav" aria-label="Menu rápido">
-          {navItems.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`mobile-nav-pill ${activeView === id ? "active" : ""}`}
-              onClick={() => setActiveView(id)}
-            >
-              <Icon size={15} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
+        {/* VISÃO GERAL */}
+        {activeView === "home" && (
+          <>
+            <Header
+              title="Visão geral"
+              subtitle="Acompanhe entradas, saídas, metas e o dia a dia do carro."
+            />
 
-        <main className="content-area">
-          {topNotifications.length > 0 && (
-            <div className="top-alerts-stack" aria-live="polite">
-              {topNotifications.map((item) => (
-                <div
-                  key={item.id}
-                  className={`top-alert-bar ${item.tone}`}
-                >
-                  <AlertTriangle size={17} />
-                  <span>{item.text}</span>
-                </div>
-              ))}
+            <div className="stats-grid">
+              <StatCard
+                label="Saldo acumulado"
+                value={money(netBalance)}
+                detail={`${transactions.length} lançamento(s) no total`}
+                tone={netBalance >= 0 ? "positive" : "negative"}
+              />
+              <StatCard
+                label="Entradas no mês"
+                value={money(currentMonthTotals.income)}
+                detail={`Meta mensal: ${money(settings.incomeTarget)}`}
+                tone="positive"
+              />
+              <StatCard
+                label="Saídas no mês"
+                value={money(currentMonthTotals.expense)}
+                detail={`Teto mensal: ${money(settings.expenseLimit)}`}
+                tone={
+                  currentMonthTotals.expense > settings.expenseLimit ? "negative" : ""
+                }
+              />
+              <StatCard
+                label="Contas a pagar"
+                value={money(pendingTotal)}
+                detail={`${pendingBills.length} pendente(s)`}
+              />
             </div>
-          )}
 
-          {notice && (
-            <div className="notice-banner" role="status">
-              <span>{notice}</span>
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => setNotice("")}
-              >
-                Fechar
-              </button>
-            </div>
-          )}
-
-          {activeView === "home" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Visão geral</h2>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => setActiveView("assistant")}
-                >
-                  <MessageSquareText size={16} /> Falar com o consultor
-                </button>
-              </div>
-
-              <div className="stats-grid">
-                <StatCard
-                  label="Saldo acumulado"
-                  value={money(balance)}
-                  detail={`Entradas ${money(income)} · Saídas ${money(expense)}`}
-                  tone={balance >= 0 ? "positive" : "negative"}
-                />
-                <StatCard
-                  label="Gastos no mês"
-                  value={money(currentMonthExpense)}
-                  detail={`Teto mensal: ${money(settings.expenseLimit)}`}
-                  tone={
-                    currentMonthExpense > settings.expenseLimit ? "negative" : "positive"
-                  }
-                />
-                <StatCard
-                  label="Entradas no mês"
-                  value={money(currentMonthIncome)}
-                  detail={`Meta mensal: ${money(settings.incomeTarget)}`}
-                />
-                <StatCard
-                  label="Contas em aberto"
-                  value={money(openBillsTotal)}
-                  detail={`${openBills.length} conta(s) pendente(s)`}
-                />
-              </div>
-
-              <div className="two-col-grid">
-                <div className="panel-card">
-                  <h3>Lançamento rápido</h3>
-                  <form onSubmit={addTransaction} className="stack-form">
-                    <div className="row-two">
+            <div className="split-grid">
+              <section className="card">
+                <h3>Lançamento rápido</h3>
+                <form onSubmit={addTransaction} className="form-stack">
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Tipo</label>
                       <select
                         value={kind}
                         onChange={(e) =>
                           setKind(e.target.value as "expense" | "income")
                         }
                       >
-                        <option value="expense">Despesa (-)</option>
-                        <option value="income">Receita (+)</option>
+                        <option value="expense">Despesa</option>
+                        <option value="income">Receita</option>
                       </select>
+                    </div>
+                    <div className="field">
+                      <label>Categoria</label>
                       <select
                         value={category}
                         onChange={(e) => setCategory(e.target.value)}
@@ -1901,155 +2072,194 @@ export default function Home() {
                         ))}
                       </select>
                     </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Descrição</label>
                     <input
-                      type="text"
-                      placeholder="Descrição (ex: Mercado, Combustível, Salário)"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Ex: Mercado, Salário, Farmácia..."
                     />
-                    <div className="row-two">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Valor (ex: 120,50)"
-                        value={amount}
-                        onChange={(e) => setAmount(e.target.value)}
-                      />
-                      <button type="submit" className="btn-primary" disabled={busy}>
-                        Salvar
-                      </button>
-                    </div>
-                  </form>
+                  </div>
+
+                  <div className="field">
+                    <label>Valor (R$)</label>
+                    <input
+                      value={amount}
+                      onChange={(e) => setAmount(e.target.value)}
+                      placeholder="0,00"
+                      inputMode="decimal"
+                    />
+                  </div>
+
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Salvar lançamento
+                  </button>
+                </form>
+              </section>
+
+              <section className="card">
+                <div className="card-head-inline">
+                  <h3>Últimos lançamentos</h3>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setActiveView("transactions")}
+                  >
+                    Ver todos
+                  </button>
                 </div>
 
-                <div className="panel-card">
-                  <h3>Gastos do mês por categoria</h3>
-                  {expenseByCategory.length === 0 ? (
-                    <Empty>Sem despesas registradas neste mês.</Empty>
-                  ) : (
-                    <div className="category-list">
-                      {expenseByCategory.slice(0, 6).map(([cat, total]) => {
-                        const lim = categoryLimits.find((l) => l.category === cat);
-                        const pct =
-                          lim && lim.monthly_limit > 0
-                            ? Math.min(100, Math.round((total / lim.monthly_limit) * 100))
-                            : null;
-                        return (
-                          <div key={cat} className="category-row">
-                            <div className="category-row-top">
-                              <span>{cat}</span>
-                              <strong>
-                                {money(total)}
-                                {lim ? ` / ${money(lim.monthly_limit)}` : ""}
-                              </strong>
-                            </div>
-                            {pct !== null && (
-                              <div className="progress-track">
-                                <div
-                                  className={`progress-fill ${pct >= 90 ? "warn" : ""}`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
+                {transactions.length === 0 ? (
+                  <Empty>Nenhum lançamento registrado ainda.</Empty>
+                ) : (
+                  <div className="list-stack">
+                    {transactions.slice(0, 6).map((t) => (
+                      <div key={t.id} className="tx-row">
+                        <div className="tx-info">
+                          <strong>{t.description}</strong>
+                          <span>
+                            {t.category} ·{" "}
+                            {new Date(t.created_at).toLocaleDateString("pt-BR")}
+                          </span>
+                        </div>
+                        <div
+                          className={`tx-amount ${
+                            t.kind === "income" ? "positive" : "negative"
+                          }`}
+                        >
+                          {t.kind === "income" ? "+" : "-"}
+                          {money(Number(t.amount))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
 
-          {activeView === "expenses" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Despesas e limites por categoria</h2>
-              </div>
+        {/* DESPESAS E LIMITES POR CATEGORIA */}
+        {activeView === "expenses" && (
+          <>
+            <Header
+              title="Despesas e limites"
+              subtitle="Defina tetos por categoria e veja onde o dinheiro está indo."
+            />
 
-              <div className="two-col-grid">
-                <div className="panel-card">
-                  <h3>Definir limite mensal</h3>
-                  <form onSubmit={saveCategoryLimit} className="stack-form">
+            <div className="split-grid">
+              <section className="card">
+                <h3>Limite mensal por categoria</h3>
+                <form onSubmit={saveCategoryLimit} className="form-stack">
+                  <div className="field">
+                    <label>Categoria</label>
                     <select
                       value={limitCategory}
                       onChange={(e) => setLimitCategory(e.target.value)}
                     >
-                      {categories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
+                      {categories
+                        .filter((c) => c !== "Salário")
+                        .map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
                     </select>
+                  </div>
+                  <div className="field">
+                    <label>Limite no mês (R$)</label>
                     <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Limite mensal (ex: 600,00)"
                       value={limitValue}
                       onChange={(e) => setLimitValue(e.target.value)}
+                      placeholder="Ex: 600,00"
+                      inputMode="decimal"
                     />
-                    <button type="submit" className="btn-primary" disabled={busy}>
-                      Salvar limite
-                    </button>
-                  </form>
-                </div>
+                  </div>
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Salvar limite
+                  </button>
+                </form>
 
-                <div className="panel-card">
-                  <h3>Limites configurados</h3>
-                  {categoryLimits.length === 0 ? (
-                    <Empty>Nenhum limite por categoria cadastrado.</Empty>
-                  ) : (
-                    <div className="list-stack">
-                      {categoryLimits.map((item) => {
-                        const spent = currentMonthTx
-                          .filter(
-                            (t) =>
-                              t.kind === "expense" && t.category === item.category
-                          )
-                          .reduce((s, t) => s + Number(t.amount), 0);
-                        const ratio = Math.min(
-                          100,
-                          Math.round((spent / Number(item.monthly_limit)) * 100)
-                        );
-                        return (
-                          <div key={item.id} className="list-item">
-                            <div className="list-item-main">
-                              <div>
-                                <strong>{item.category}</strong>
-                                <div className="muted small">
-                                  Gasto no mês: {money(spent)} de{" "}
-                                  {money(item.monthly_limit)} ({ratio}%)
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                onClick={() => deleteCategoryLimit(item.id)}
-                                title="Remover limite"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            </div>
-                            <div className="progress-track mt-8">
-                              <div
-                                className={`progress-fill ${ratio >= 90 ? "warn" : ""}`}
-                                style={{ width: `${ratio}%` }}
-                              />
-                            </div>
+                {categoryLimits.length > 0 && (
+                  <div className="list-stack mt-16">
+                    {categoryLimits.map((cl) => {
+                      const spent = currentMonthExpenseByCategory[cl.category] || 0;
+                      const pct = Math.min(
+                        100,
+                        Math.round((spent / Number(cl.monthly_limit)) * 100)
+                      );
+                      const over = spent > Number(cl.monthly_limit);
+                      return (
+                        <div key={cl.id} className="limit-item">
+                          <div className="limit-top">
+                            <strong>{cl.category}</strong>
+                            <span>
+                              {money(spent)} / {money(Number(cl.monthly_limit))} ({pct}%)
+                            </span>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
+                          <div className="progress-track">
+                            <div
+                              className={`progress-fill ${over ? "danger" : ""}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="limit-foot">
+                            <button
+                              type="button"
+                              className="link-btn danger-text"
+                              onClick={() => deleteCategoryLimit(cl.id)}
+                            >
+                              Remover
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
 
-          {activeView === "transactions" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Lançamentos</h2>
+              <section className="card">
+                <h3>Despesas registradas ({monthLabel})</h3>
+                {transactions.filter((t) => t.kind === "expense").length === 0 ? (
+                  <Empty>Nenhuma despesa cadastrada.</Empty>
+                ) : (
+                  <div className="list-stack">
+                    {transactions
+                      .filter((t) => t.kind === "expense")
+                      .map((t) => (
+                        <div key={t.id} className="tx-row">
+                          <div className="tx-info">
+                            <strong>{t.description}</strong>
+                            <span>
+                              {t.category} ·{" "}
+                              {new Date(t.created_at).toLocaleDateString("pt-BR")}
+                            </span>
+                          </div>
+                          <div className="tx-amount negative">
+                            -{money(Number(t.amount))}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* LANÇAMENTOS */}
+        {activeView === "transactions" && (
+          <>
+            <Header
+              title="Lançamentos"
+              subtitle="Histórico completo de entradas e saídas da carteira."
+            />
+
+            <section className="card">
+              <div className="toolbar">
                 <div className="filter-group">
                   {(["all", "income", "expense"] as const).map((f) => (
                     <button
@@ -2058,305 +2268,342 @@ export default function Home() {
                       className={`chip-btn ${filter === f ? "active" : ""}`}
                       onClick={() => setFilter(f)}
                     >
-                      {f === "all"
-                        ? "Todos"
-                        : f === "income"
-                        ? "Receitas"
-                        : "Despesas"}
+                      {f === "all" ? "Todos" : f === "income" ? "Entradas" : "Saídas"}
                     </button>
                   ))}
                 </div>
+
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={exportTransactionsCSV}
+                >
+                  <Download size={15} />
+                  <span>Exportar CSV</span>
+                </button>
               </div>
 
-              <div className="panel-card">
-                <form onSubmit={addTransaction} className="tx-form-grid">
-                  <select
-                    value={kind}
-                    onChange={(e) =>
-                      setKind(e.target.value as "expense" | "income")
-                    }
-                  >
-                    <option value="expense">Despesa</option>
-                    <option value="income">Receita</option>
-                  </select>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    {categories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Descrição"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="Valor (R$)"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                  />
-                  <button type="submit" className="btn-primary" disabled={busy}>
-                    Adicionar
-                  </button>
-                </form>
-              </div>
-
-              <div className="panel-card">
-                {filteredTx.length === 0 ? (
-                  <Empty>Nenhum lançamento encontrado.</Empty>
-                ) : (
-                  <div className="list-stack">
-                    {filteredTx.map((t) => (
-                      <div key={t.id} className="list-item-row">
-                        <div>
-                          <strong>{t.description}</strong>
-                          <div className="muted small">
-                            {t.category} ·{" "}
-                            {new Date(t.created_at).toLocaleDateString("pt-BR")}
-                          </div>
-                        </div>
-                        <div className="row-actions">
-                          <span
-                            className={`amount-badge ${
-                              t.kind === "income" ? "positive" : "negative"
-                            }`}
-                          >
-                            {t.kind === "income" ? "+" : "-"}
-                            {money(Number(t.amount))}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => editTransaction(t)}
-                            title="Editar"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => deleteTransaction(t.id)}
-                            title="Excluir"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
+              {visible.length === 0 ? (
+                <Empty>Nenhum lançamento encontrado para esse filtro.</Empty>
+              ) : (
+                <div className="list-stack">
+                  {visible.map((t) => (
+                    <div key={t.id} className="tx-row">
+                      <div className="tx-info">
+                        <strong>{t.description}</strong>
+                        <span>
+                          {t.category} ·{" "}
+                          {new Date(t.created_at).toLocaleDateString("pt-BR")}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+
+                      <div className="tx-actions-group">
+                        <span
+                          className={`tx-amount ${
+                            t.kind === "income" ? "positive" : "negative"
+                          }`}
+                        >
+                          {t.kind === "income" ? "+" : "-"}
+                          {money(Number(t.amount))}
+                        </span>
+
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Editar"
+                          onClick={() => editTransaction(t)}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn danger-text"
+                          title="Excluir"
+                          onClick={() => deleteTransaction(t.id)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
-          )}
+          </>
+        )}
 
-          {activeView === "bills" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Contas a pagar</h2>
-              </div>
+        {/* CONTAS A PAGAR + PARCELAMENTO + RECORRÊNCIA */}
+        {activeView === "bills" && (
+          <>
+            <Header
+              title="Contas a pagar"
+              subtitle="Agende contas únicas, parcelas ou despesas mensais recorrentes."
+            />
 
-              <div className="panel-card">
-                <h3>Nova conta / parcelamento</h3>
-                <form onSubmit={addFutureBill} className="stack-form">
-                  <div className="row-two">
+            <div className="split-grid">
+              <section className="card">
+                <h3>Nova conta ou parcelamento</h3>
+                <form onSubmit={addFutureBill} className="form-stack">
+                  <div className="field">
+                    <label>Descrição</label>
                     <input
-                      type="text"
-                      placeholder="Descrição (ex: Internet, IPVA, Cartão)"
                       value={billDescription}
                       onChange={(e) => setBillDescription(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Valor (ex: 150,00)"
-                      value={billAmount}
-                      onChange={(e) => setBillAmount(e.target.value)}
+                      placeholder="Ex: Internet, Seguro, Compra no cartão..."
                     />
                   </div>
 
-                  <div className="row-three">
-                    <select
-                      value={billCategory}
-                      onChange={(e) => setBillCategory(e.target.value)}
-                    >
-                      {categories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="date"
-                      value={billDueDate}
-                      onChange={(e) => setBillDueDate(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      placeholder="Parcelas"
-                      value={billInstallments}
-                      onChange={(e) => setBillInstallments(e.target.value)}
-                    />
+                  <div className="form-row">
+                    <div className="field">
+                      <label>
+                        Valor ({billIsTotalAmount ? "total" : "por parcela"}) (R$)
+                      </label>
+                      <input
+                        value={billAmount}
+                        onChange={(e) => setBillAmount(e.target.value)}
+                        placeholder="0,00"
+                        inputMode="decimal"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Parcelas (1x a 60x)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={billInstallments}
+                        onChange={(e) => setBillInstallments(e.target.value)}
+                      />
+                    </div>
                   </div>
 
-                  <div className="row-checks">
-                    <label className="check-label">
+                  {Number(billInstallments) > 1 && (
+                    <label className="checkbox-row">
                       <input
                         type="checkbox"
                         checked={billIsTotalAmount}
                         onChange={(e) => setBillIsTotalAmount(e.target.checked)}
                       />
-                      <span>Valor informado é o total parcelado</span>
+                      <span>
+                        O valor informado é o <strong>valor total</strong> (desmarque se for o
+                        valor de cada parcela)
+                      </span>
                     </label>
-                    <label className="check-label">
+                  )}
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Categoria</label>
+                      <select
+                        value={billCategory}
+                        onChange={(e) => setBillCategory(e.target.value)}
+                      >
+                        {categories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Primeiro vencimento</label>
                       <input
-                        type="checkbox"
-                        checked={billRecurring}
-                        onChange={(e) => setBillRecurring(e.target.checked)}
+                        type="date"
+                        value={billDueDate}
+                        onChange={(e) => setBillDueDate(e.target.value)}
                       />
-                      <span>Repetir mensalmente ao pagar</span>
-                    </label>
+                    </div>
                   </div>
 
-                  <button type="submit" className="btn-primary" disabled={busy}>
-                    Agendar conta
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={billRecurring}
+                      onChange={(e) => setBillRecurring(e.target.checked)}
+                    />
+                    <span>Repetir todo mês automaticamente ao marcar como paga</span>
+                  </label>
+
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Salvar conta
                   </button>
                 </form>
-              </div>
+              </section>
 
-              <div className="two-col-grid">
-                <div className="panel-card">
-                  <h3>Em aberto ({openBills.length})</h3>
-                  {openBills.length === 0 ? (
-                    <Empty>Nenhuma conta em aberto.</Empty>
-                  ) : (
-                    <div className="list-stack">
-                      {openBills.map((b) => (
-                        <div key={b.id} className="list-item-row">
-                          <div>
+              <section className="card">
+                <h3>Pendentes ({pendingBills.length})</h3>
+                {pendingBills.length === 0 ? (
+                  <Empty>Nenhuma conta pendente no momento.</Empty>
+                ) : (
+                  <div className="list-stack">
+                    {pendingBills.map((b) => {
+                      const diff = daysUntilDate(b.due_date);
+                      return (
+                        <div key={b.id} className="bill-row">
+                          <div className="tx-info">
                             <strong>{b.description}</strong>
-                            <div className="muted small">
-                              {b.category} · Vence em {b.due_date}
-                              {b.is_recurring ? " · Recorrente" : ""}
-                            </div>
+                            <span>
+                              {b.category} · Vence em{" "}
+                              {new Date(`${b.due_date}T12:00:00`).toLocaleDateString("pt-BR")}{" "}
+                              {diff < 0
+                                ? `(vencida há ${Math.abs(diff)}d)`
+                                : diff === 0
+                                ? "(hoje)"
+                                : `(em ${diff}d)`}
+                            </span>
                           </div>
-                          <div className="row-actions">
-                            <strong>{money(Number(b.amount))}</strong>
+                          <div className="bill-right">
+                            <span className="bill-amount">{money(Number(b.amount))}</span>
                             <button
                               type="button"
-                              className="btn-primary small-btn"
+                              className="secondary-btn"
                               onClick={() => payFutureBill(b)}
                               disabled={busy}
                             >
-                              <CheckCircle2 size={14} /> Pagar
+                              <CheckCircle2 size={14} />
+                              <span>Pagar</span>
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost"
+                              className="icon-btn danger-text"
                               onClick={() => deleteFutureBill(b.id)}
-                              title="Excluir"
                             >
                               <Trash2 size={15} />
                             </button>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="panel-card">
-                  <h3>Pagas ({paidBills.length})</h3>
-                  {paidBills.length === 0 ? (
-                    <Empty>Nenhuma conta paga ainda.</Empty>
-                  ) : (
-                    <div className="list-stack">
-                      {paidBills.slice(0, 10).map((b) => (
-                        <div key={b.id} className="list-item-row">
-                          <div>
-                            <strong>{b.description}</strong>
-                            <div className="muted small">
-                              {b.category} · Vencimento {b.due_date}
-                            </div>
-                          </div>
-                          <span className="amount-badge positive">
-                            {money(Number(b.amount))}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
-
-          {activeView === "vehicle" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>
-                  {vehicle.name} · {vehicle.engine}
-                </h2>
-              </div>
-
-              <div className="stats-grid">
-                <StatCard
-                  label="Odômetro atual"
-                  value={`${Number(vehicle.current_odometer || 0).toLocaleString("pt-BR")} km`}
-                  detail={vehicle.plate ? `Placa: ${vehicle.plate}` : "Placa não informada"}
-                />
-                <StatCard
-                  label="Total gasto no veículo"
-                  value={money(vehicleTotalSpent)}
-                  detail={`${vehicleLogs.length} registro(s)`}
-                />
-                <StatCard
-                  label="Abastecimentos"
-                  value={String(fuelLogs.length)}
-                  detail={ethanolVsGasRecommendation}
-                />
-              </div>
-
-              {maintenanceAlerts.length > 0 && (
-                <div className="panel-card">
-                  <h3>Alertas preventivos</h3>
-                  <div className="list-stack">
-                    {maintenanceAlerts.map(({ log, alert }) => (
-                      <div key={log.id} className="list-item-row">
-                        <div>
-                          <strong>{log.description}</strong>
-                          <div className="muted small">
-                            {log.next_due_km
-                              ? `Próxima em ${Number(log.next_due_km).toLocaleString("pt-BR")} km`
-                              : ""}
-                            {log.next_due_km && log.next_due_date ? " · " : ""}
-                            {log.next_due_date ? `Data: ${log.next_due_date}` : ""}
-                          </div>
-                        </div>
-                        <span className={`status-pill ${alert.status}`}>
-                          {alert.label}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                </div>
-              )}
+                )}
 
-              <div className="two-col-grid">
-                <div className="panel-card">
-                  <h3>
-                    <Fuel size={16} /> Abastecimento &amp; comparador
-                  </h3>
-                  <form onSubmit={handleFuelSubmit} className="stack-form">
-                    <div className="row-two">
+                {paidBills.length > 0 && (
+                  <>
+                    <h3 className="mt-20">Pagas recentemente ({paidBills.length})</h3>
+                    <div className="list-stack">
+                      {paidBills.slice(0, 5).map((b) => (
+                        <div key={b.id} className="bill-row muted-row">
+                          <div className="tx-info">
+                            <strong>{b.description}</strong>
+                            <span>{b.category} · Paga</span>
+                          </div>
+                          <span className="bill-amount">{money(Number(b.amount))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* VEÍCULO: GOL G4 2008 1.0 EA111 TITAN / TREND */}
+        {activeView === "vehicle" && (
+          <>
+            <Header
+              title="VW Gol G4 2008 · 1.0 EA111"
+              subtitle="Titan / Trend — abastecimento, calculadora flex e alertas de manutenção."
+            />
+
+            <div className="stats-grid">
+              <StatCard
+                label="Odômetro atual"
+                value={`${Number(vehicle.current_odometer || 0).toLocaleString("pt-BR")} km`}
+                detail={vehicle.plate ? `Placa: ${vehicle.plate}` : "Motor EA111 1.0 8V Flex"}
+              />
+              <StatCard
+                label="Total gasto no carro"
+                value={money(vehicleSpentTotal)}
+                detail={`${vehicleLogs.length} registro(s) no histórico`}
+                tone="negative"
+              />
+              <StatCard
+                label="Alertas de revisão"
+                value={String(urgentMaintenances.length)}
+                detail={
+                  urgentMaintenances.length > 0
+                    ? urgentMaintenances[0].label
+                    : "Tudo em dia ou sem prazo próximo"
+                }
+                tone={urgentMaintenances.length > 0 ? "negative" : "positive"}
+              />
+            </div>
+
+            {/* Alertas automáticos de manutenção */}
+            {maintenanceAlerts.length > 0 && (
+              <section className="card mb-20">
+                <h3>Status das manutenções (EA111)</h3>
+                <div className="maint-alerts-grid">
+                  {maintenanceAlerts.map((m) => (
+                    <div key={m.id} className={`maint-pill status-${m.status}`}>
+                      <div className="maint-pill-top">
+                        <strong>{m.description}</strong>
+                        <AlertTriangle size={15} />
+                      </div>
+                      <span>{m.label}</span>
+                      {m.nextDueKm && (
+                        <small>
+                          Próxima em {m.nextDueKm.toLocaleString("pt-BR")} km
+                        </small>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            <div className="split-grid">
+              {/* Abastecimento + Calculadora Flex */}
+              <section className="card">
+                <div className="card-head-inline">
+                  <h3>Abastecer (lança em Combustível)</h3>
+                  <Fuel size={18} />
+                </div>
+
+                <div className="flex-box">
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Preço Gasolina (R$/L)</label>
+                      <input
+                        value={fuelPricePerLiter}
+                        onChange={(e) => setFuelPricePerLiter(e.target.value)}
+                        inputMode="decimal"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Preço Etanol (R$/L)</label>
+                      <input
+                        value={ethanolPricePerLiter}
+                        onChange={(e) => setEthanolPricePerLiter(e.target.value)}
+                        inputMode="decimal"
+                      />
+                    </div>
+                  </div>
+                  {flexSuggestion && (
+                    <p
+                      className={`flex-tip ${
+                        flexSuggestion.ethanolWins ? "positive" : ""
+                      }`}
+                    >
+                      {flexSuggestion.text}
+                    </p>
+                  )}
+                </div>
+
+                <form onSubmit={handleFuelSubmit} className="form-stack mt-12">
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Valor abastecido (R$)</label>
+                      <input
+                        value={fuelAmount}
+                        onChange={(e) => setFuelAmount(e.target.value)}
+                        placeholder="Ex: 50,00"
+                        inputMode="decimal"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Combustível</label>
                       <select
                         value={fuelType}
                         onChange={(e) =>
@@ -2366,1229 +2613,1591 @@ export default function Home() {
                         <option value="gasoline">Gasolina</option>
                         <option value="ethanol">Etanol</option>
                       </select>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Valor abastecido (ex: 100,00)"
-                        value={fuelAmount}
-                        onChange={(e) => setFuelAmount(e.target.value)}
-                      />
                     </div>
-                    <div className="row-two">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Preço litro gasolina"
-                        value={fuelPricePerLiter}
-                        onChange={(e) => setFuelPricePerLiter(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Preço litro etanol"
-                        value={ethanolPricePerLiter}
-                        onChange={(e) => setEthanolPricePerLiter(e.target.value)}
-                      />
-                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Km atual do painel (opcional)</label>
                     <input
                       type="number"
-                      placeholder="Km atual no painel"
                       value={fuelOdometer}
                       onChange={(e) => setFuelOdometer(e.target.value)}
+                      placeholder="Ex: 145200"
                     />
-                    <button type="submit" className="btn-primary" disabled={busy}>
-                      Registrar abastecimento
-                    </button>
-                  </form>
+                  </div>
+
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Registrar abastecimento
+                  </button>
+                </form>
+              </section>
+
+              {/* Manutenção preventiva EA111 */}
+              <section className="card">
+                <div className="card-head-inline">
+                  <h3>Registrar manutenção</h3>
+                  <Wrench size={18} />
                 </div>
 
-                <div className="panel-card">
-                  <h3>
-                    <Wrench size={16} /> Manutenção preventiva
-                  </h3>
-                  <form onSubmit={handleMaintenanceSubmit} className="stack-form">
+                <div className="preset-row">
+                  <button
+                    type="button"
+                    className="chip-btn"
+                    onClick={() =>
+                      applyMaintenancePreset("Troca de óleo e filtro (EA111)", 5000, 6)
+                    }
+                  >
+                    Óleo + filtro (5k km / 6m)
+                  </button>
+                  <button
+                    type="button"
+                    className="chip-btn"
+                    onClick={() =>
+                      applyMaintenancePreset("Arrefecimento e aditivo", 10000, 6)
+                    }
+                  >
+                    Arrefecimento (10k km / 6m)
+                  </button>
+                  <button
+                    type="button"
+                    className="chip-btn"
+                    onClick={() =>
+                      applyMaintenancePreset("Correia dentada e tensor", 50000, 36)
+                    }
+                  >
+                    Correia (50k km / 3a)
+                  </button>
+                </div>
+
+                <form onSubmit={handleMaintSubmit} className="form-stack mt-12">
+                  <div className="field">
+                    <label>Serviço / Peça</label>
                     <input
-                      type="text"
-                      placeholder="Serviço (ex: Troca de óleo e filtro)"
                       value={maintDesc}
                       onChange={(e) => setMaintDesc(e.target.value)}
                     />
-                    <div className="row-two">
+                  </div>
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Valor (R$)</label>
                       <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Valor (R$)"
                         value={maintAmount}
                         onChange={(e) => setMaintAmount(e.target.value)}
+                        placeholder="0,00"
+                        inputMode="decimal"
                       />
+                    </div>
+                    <div className="field">
+                      <label>Km na troca</label>
                       <input
                         type="number"
-                        placeholder="Km da troca"
                         value={maintOdometer}
                         onChange={(e) => setMaintOdometer(e.target.value)}
                       />
                     </div>
-                    <div className="row-two">
+                  </div>
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Avisar a cada (km)</label>
                       <input
                         type="number"
-                        placeholder="Avisar a cada (km)"
                         value={maintKmInterval}
                         onChange={(e) => setMaintKmInterval(e.target.value)}
                       />
+                    </div>
+                    <div className="field">
+                      <label>Avisar a cada (meses)</label>
                       <input
                         type="number"
-                        placeholder="Avisar a cada (meses)"
                         value={maintMonthsInterval}
                         onChange={(e) => setMaintMonthsInterval(e.target.value)}
                       />
                     </div>
-                    <button type="submit" className="btn-primary" disabled={busy}>
-                      Registrar manutenção
-                    </button>
-                  </form>
-                </div>
-              </div>
+                  </div>
 
-              <div className="panel-card">
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Salvar manutenção e agendar alerta
+                  </button>
+                </form>
+              </section>
+            </div>
+
+            <div className="split-grid mt-20">
+              <section className="card">
                 <h3>Odômetro e placa</h3>
-                <form onSubmit={saveVehicleProfile} className="row-three">
-                  <input
-                    type="number"
-                    placeholder="Odômetro atual (km)"
-                    value={odometerInput}
-                    onChange={(e) => setOdometerInput(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Placa (opcional)"
-                    value={plateInput}
-                    onChange={(e) => setPlateInput(e.target.value)}
-                  />
-                  <button type="submit" className="btn-secondary" disabled={busy}>
-                    Atualizar veículo
+                <form onSubmit={saveVehicleProfile} className="form-stack">
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Quilometragem atual (km)</label>
+                      <input
+                        type="number"
+                        value={odometerInput}
+                        onChange={(e) => setOdometerInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Placa</label>
+                      <input
+                        value={plateInput}
+                        onChange={(e) => setPlateInput(e.target.value.toUpperCase())}
+                        placeholder="ABC-1D23"
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="secondary-btn" disabled={busy}>
+                    Atualizar km do Gol
                   </button>
                 </form>
-              </div>
-            </section>
-          )}
+              </section>
 
-          {activeView === "goals" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Metas financeiras</h2>
-              </div>
-
-              <div className="panel-card">
-                <h3>Nova meta</h3>
-                <form onSubmit={addGoal} className="stack-form">
-                  <div className="row-two">
-                    <input
-                      type="text"
-                      placeholder="Nome da meta (ex: Reserva de emergência)"
-                      value={goalTitle}
-                      onChange={(e) => setGoalTitle(e.target.value)}
-                    />
-                    <select
-                      value={goalHorizon}
-                      onChange={(e) =>
-                        setGoalHorizon(
-                          e.target.value as "short" | "medium" | "long"
-                        )
-                      }
-                    >
-                      <option value="short">Curto prazo</option>
-                      <option value="medium">Médio prazo</option>
-                      <option value="long">Longo prazo</option>
-                    </select>
-                  </div>
-                  <div className="row-three">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Valor alvo (R$)"
-                      value={goalTarget}
-                      onChange={(e) => setGoalTarget(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Valor inicial (R$)"
-                      value={goalInitial}
-                      onChange={(e) => setGoalInitial(e.target.value)}
-                    />
-                    <input
-                      type="date"
-                      value={goalDeadline}
-                      onChange={(e) => setGoalDeadline(e.target.value)}
-                    />
-                  </div>
-                  <button type="submit" className="btn-primary" disabled={busy}>
-                    Criar meta
-                  </button>
-                </form>
-              </div>
-
-              {goals.length === 0 ? (
-                <Empty>Nenhuma meta criada ainda.</Empty>
-              ) : (
-                <div className="goals-grid">
-                  {goals.map((g) => {
-                    const pct = Math.min(
-                      100,
-                      Math.round(
-                        (Number(g.current_amount) / Math.max(1, Number(g.target_amount))) *
-                          100
-                      )
-                    );
-                    const horizonLabel =
-                      g.horizon === "short"
-                        ? "Curto prazo"
-                        : g.horizon === "medium"
-                        ? "Médio prazo"
-                        : "Longo prazo";
-                    return (
-                      <div key={g.id} className="panel-card">
-                        <div className="list-item-main">
-                          <div>
-                            <span className="tag-badge">{horizonLabel}</span>
-                            <h3 className="mt-8">{g.title}</h3>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => deleteGoal(g.id)}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-
-                        <div className="muted small mt-8">
-                          Guardado: <strong>{money(Number(g.current_amount))}</strong> de{" "}
-                          <strong>{money(Number(g.target_amount))}</strong> ({pct}%)
-                          {g.deadline ? ` · Prazo: ${g.deadline}` : ""}
-                        </div>
-
-                        <div className="progress-track mt-8">
-                          <div className="progress-fill" style={{ width: `${pct}%` }} />
-                        </div>
-
-                        <div className="inline-form mt-12">
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="Adicionar valor (R$)"
-                            value={goalDepositInputs[g.id] || ""}
-                            onChange={(e) =>
-                              setGoalDepositInputs((prev) => ({
-                                ...prev,
-                                [g.id]: e.target.value,
-                              }))
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => addGoalDeposit(g)}
-                            disabled={busy}
-                          >
-                            Guardar
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-
-          {activeView === "history" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Histórico mensal</h2>
-                <select
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                >
-                  {availableMonths.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="stats-grid">
-                <StatCard
-                  label="Entradas no mês"
-                  value={money(historyIncome)}
-                  detail={`Mês ${selectedMonth}`}
-                  tone="positive"
-                />
-                <StatCard
-                  label="Saídas no mês"
-                  value={money(historyExpense)}
-                  detail={`Mês ${selectedMonth}`}
-                  tone="negative"
-                />
-                <StatCard
-                  label="Resultado do mês"
-                  value={money(historyIncome - historyExpense)}
-                  detail={`${historyTx.length} lançamento(s)`}
-                  tone={historyIncome - historyExpense >= 0 ? "positive" : "negative"}
-                />
-              </div>
-
-              <div className="panel-card">
-                {historyTx.length === 0 ? (
-                  <Empty>Sem lançamentos para o mês selecionado.</Empty>
+              <section className="card">
+                <h3>Histórico do veículo</h3>
+                {vehicleLogs.length === 0 ? (
+                  <Empty>Nenhum abastecimento ou manutenção registrado ainda.</Empty>
                 ) : (
                   <div className="list-stack">
-                    {historyTx.map((t) => (
-                      <div key={t.id} className="list-item-row">
-                        <div>
-                          <strong>{t.description}</strong>
-                          <div className="muted small">
-                            {t.category} ·{" "}
-                            {new Date(t.created_at).toLocaleDateString("pt-BR")}
-                          </div>
+                    {vehicleLogs.slice(0, 8).map((l) => (
+                      <div key={l.id} className="tx-row">
+                        <div className="tx-info">
+                          <strong>{l.description}</strong>
+                          <span>
+                            {new Date(l.created_at).toLocaleDateString("pt-BR")}
+                            {l.odometer_km
+                              ? ` · ${Number(l.odometer_km).toLocaleString("pt-BR")} km`
+                              : ""}
+                          </span>
                         </div>
-                        <span
-                          className={`amount-badge ${
-                            t.kind === "income" ? "positive" : "negative"
-                          }`}
-                        >
-                          {t.kind === "income" ? "+" : "-"}
-                          {money(Number(t.amount))}
+                        <span className="tx-amount negative">
+                          -{money(Number(l.amount))}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* METAS (CURTO, MÉDIO E LONGO PRAZO) */}
+        {activeView === "goals" && (
+          <>
+            <Header
+              title="Metas e reservas"
+              subtitle="Organize objetivos de curto prazo (reserva) e longo prazo (patrimônio)."
+            />
+
+            <div className="split-grid">
+              <section className="card">
+                <h3>Nova meta</h3>
+                <form onSubmit={addGoal} className="form-stack">
+                  <div className="field">
+                    <label>Nome da meta</label>
+                    <input
+                      value={goalTitle}
+                      onChange={(e) => setGoalTitle(e.target.value)}
+                      placeholder="Ex: Reserva de emergência, Investimentos longo prazo..."
+                    />
+                  </div>
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Prazo</label>
+                      <select
+                        value={goalHorizon}
+                        onChange={(e) =>
+                          setGoalHorizon(
+                            e.target.value as "short" | "medium" | "long"
+                          )
+                        }
+                      >
+                        <option value="short">Curto prazo (até 2 anos)</option>
+                        <option value="medium">Médio prazo (2 a 5 anos)</option>
+                        <option value="long">Longo prazo (5+ anos)</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Valor alvo (R$)</label>
+                      <input
+                        value={goalTarget}
+                        onChange={(e) => setGoalTarget(e.target.value)}
+                        placeholder="0,00"
+                        inputMode="decimal"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Já guardado (R$)</label>
+                      <input
+                        value={goalInitial}
+                        onChange={(e) => setGoalInitial(e.target.value)}
+                        inputMode="decimal"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Data alvo (opcional)</label>
+                      <input
+                        type="date"
+                        value={goalDeadline}
+                        onChange={(e) => setGoalDeadline(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <button type="submit" className="primary-btn" disabled={busy}>
+                    Criar meta
+                  </button>
+                </form>
+              </section>
+
+              <section className="card">
+                <h3>Suas metas ({goals.length})</h3>
+                {goals.length === 0 ? (
+                  <Empty>Nenhuma meta cadastrada ainda.</Empty>
+                ) : (
+                  <div className="list-stack">
+                    {goals.map((g) => {
+                      const pct = Math.min(
+                        100,
+                        Math.round(
+                          (Number(g.current_amount) / Number(g.target_amount)) * 100
+                        )
+                      );
+                      const horizonLabel =
+                        g.horizon === "short"
+                          ? "Curto prazo"
+                          : g.horizon === "medium"
+                          ? "Médio prazo"
+                          : "Longo prazo";
+
+                      return (
+                        <div key={g.id} className="limit-item">
+                          <div className="limit-top">
+                            <div>
+                              <strong>{g.title}</strong>
+                              <span className="badge-inline">{horizonLabel}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="icon-btn danger-text"
+                              onClick={() => deleteGoal(g.id)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+
+                          <div className="limit-top mt-6">
+                            <span>
+                              {money(Number(g.current_amount))} de{" "}
+                              {money(Number(g.target_amount))}
+                            </span>
+                            <strong>{pct}%</strong>
+                          </div>
+
+                          <div className="progress-track">
+                            <div
+                              className="progress-fill positive-fill"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+
+                          <div className="goal-deposit-row">
+                            <input
+                              value={goalDepositInputs[g.id] || ""}
+                              onChange={(e) =>
+                                setGoalDepositInputs((prev) => ({
+                                  ...prev,
+                                  [g.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Valor para somar (R$)"
+                              inputMode="decimal"
+                            />
+                            <button
+                              type="button"
+                              className="secondary-btn"
+                              onClick={() => addGoalDeposit(g)}
+                              disabled={busy}
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* HISTÓRICO MENSAL */}
+        {activeView === "history" && (
+          <>
+            <Header
+              title="Histórico mensal"
+              subtitle="Compare meses e veja o detalhamento por categoria."
+            />
+
+            <section className="card mb-20">
+              <div className="form-row">
+                <div className="field">
+                  <label>Selecionar mês</label>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                  />
+                </div>
               </div>
+
+              <div className="stats-grid">
+                <StatCard
+                  label={`Entradas (${monthLabel})`}
+                  value={money(monthTotals.income)}
+                  detail="Receitas no mês selecionado"
+                  tone="positive"
+                />
+                <StatCard
+                  label={`Saídas (${monthLabel})`}
+                  value={money(monthTotals.expense)}
+                  detail="Despesas no mês selecionado"
+                  tone="negative"
+                />
+                <StatCard
+                  label="Saldo do mês"
+                  value={money(monthTotals.income - monthTotals.expense)}
+                  detail="Entradas menos saídas"
+                  tone={
+                    monthTotals.income - monthTotals.expense >= 0
+                      ? "positive"
+                      : "negative"
+                  }
+                />
+              </div>
+
+              <h4>Gastos por categoria ({monthLabel})</h4>
+              {categoryTotals.length === 0 ? (
+                <Empty>Sem despesas nesse mês.</Empty>
+              ) : (
+                <div className="list-stack">
+                  {categoryTotals.map(([cat, val]) => (
+                    <div key={cat} className="tx-row">
+                      <strong>{cat}</strong>
+                      <span className="tx-amount negative">{money(val)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
-          )}
 
-          {activeView === "assistant" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Consultor financeiro</h2>
-              </div>
+            <section className="card">
+              <h3>Resumo por mês</h3>
+              {monthlyHistory.length === 0 ? (
+                <Empty>Sem histórico mensal ainda.</Empty>
+              ) : (
+                <div className="list-stack">
+                  {monthlyHistory.map(([ym, data]) => (
+                    <div key={ym} className="tx-row">
+                      <div className="tx-info">
+                        <strong>{ym}</strong>
+                        <span>
+                          {data.count} lançamento(s) · Entradas: {money(data.income)} ·
+                          Saídas: {money(data.expense)}
+                        </span>
+                      </div>
+                      <span
+                        className={`tx-amount ${
+                          data.income - data.expense >= 0 ? "positive" : "negative"
+                        }`}
+                      >
+                        {money(data.income - data.expense)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
 
+        {/* CONSULTOR (IA VIVA COM STREAMING, AÇÕES E VOZ) */}
+        {activeView === "assistant" && (
+          <>
+            <Header
+              title="Consultor"
+              subtitle="Tire dúvidas sobre gastos, investimentos de curto/longo prazo ou peça para lançar itens."
+            />
+
+            <section className="card chat-card">
               <div className="quick-prompts">
                 {quickPrompts.map((qp) => (
                   <button
                     key={qp}
                     type="button"
                     className="chip-btn"
-                    onClick={() => void askAdvisor(qp)}
                     disabled={assistantLoading}
+                    onClick={() => void sendPromptToAdvisor(qp)}
                   >
                     {qp}
                   </button>
                 ))}
               </div>
 
-              <div className="panel-card chat-card">
-                <div className="chat-messages">
-                  {chatHistory.map((m, idx) => (
-                    <div
-                      key={idx}
-                      className={`chat-bubble ${
-                        m.role === "user" ? "user-bubble" : "assistant-bubble"
-                      }`}
-                    >
-                      {m.text}
-                    </div>
-                  ))}
-                  {assistantLoading && (
-                    <div className="chat-bubble assistant-bubble">
-                      Analisando seus dados...
-                    </div>
-                  )}
-                  <div ref={chatEndRef} />
-                </div>
+              <div className="chat-messages">
+                {chatHistory.map((m, idx) => (
+                  <div
+                    key={idx}
+                    className={`chat-bubble ${
+                      m.role === "user" ? "user-bubble" : "assistant-bubble"
+                    }`}
+                  >
+                    {m.text || (assistantLoading && idx === chatHistory.length - 1 ? "Pensando..." : "")}
+                  </div>
+                ))}
+                <div ref={chatEndRef} />
+              </div>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void askAdvisor();
-                  }}
-                  className="chat-input-row"
+              <form onSubmit={handleAssistantSubmit} className="chat-input-bar">
+                <button
+                  type="button"
+                  className={`icon-btn mic-btn ${isListening ? "active-mic" : ""}`}
+                  title="Falar por voz"
+                  onClick={toggleVoiceInput}
                 >
+                  {isListening ? <MicOff size={17} /> : <Mic size={17} />}
+                </button>
+
+                <input
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Ex: Abasteci 50 de gasolina no Gol / Onde cortar gastos / Curto vs longo prazo..."
+                />
+
+                <button
+                  type="submit"
+                  className="primary-btn send-btn"
+                  disabled={assistantLoading}
+                >
+                  <Send size={16} />
+                  <span>{assistantLoading ? "..." : "Enviar"}</span>
+                </button>
+              </form>
+            </section>
+          </>
+        )}
+
+        {/* FAMÍLIA */}
+        {activeView === "family" && (
+          <>
+            <Header
+              title="Família"
+              subtitle="Membros conectados e código de convite da carteira."
+            />
+
+            <section className="card">
+              <h3>Código da família</h3>
+              <div className="invite-code-box">
+                <div>
+                  <span className="muted-small">Compartilhe para outro membro entrar</span>
+                  <div className="invite-code-value">
+                    {walletMeta?.invite_code || "—"}
+                  </div>
+                </div>
+                {walletMeta?.invite_code && (
                   <button
                     type="button"
-                    className={`btn-ghost ${isListening ? "listening" : ""}`}
-                    onClick={toggleVoice}
-                    title="Falar por voz"
+                    className="secondary-btn"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(walletMeta.invite_code!);
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 2000);
+                    }}
                   >
-                    {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                    {copiedCode ? <Check size={15} /> : <Copy size={15} />}
+                    <span>{copiedCode ? "Copiado" : "Copiar código"}</span>
                   </button>
-                  <input
-                    type="text"
-                    placeholder="Pergunte algo ou peça: gastei 85 no mercado..."
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    disabled={assistantLoading}
-                  />
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    disabled={assistantLoading || !message.trim()}
-                  >
-                    <Send size={16} />
-                  </button>
-                </form>
-              </div>
-            </section>
-          )}
-
-          {activeView === "family" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Família e membros da carteira</h2>
+                )}
               </div>
 
-              <div className="two-col-grid">
-                <div className="panel-card">
-                  <h3>Código da sua carteira</h3>
-                  <p className="muted small">
-                    Envie este código para outra pessoa entrar na mesma carteira.
-                  </p>
-                  <div className="invite-box mt-12">
-                    <code className="invite-code">
-                      {walletMeta?.invite_code || "Sem código disponível"}
-                    </code>
-                    {walletMeta?.invite_code && (
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={copyInviteCode}
-                      >
-                        {copiedCode ? <Check size={15} /> : <Copy size={15} />}
-                        <span>{copiedCode ? "Copiado" : "Copiar"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="panel-card">
-                  <h3>Entrar em outra carteira por código</h3>
-                  <p className="muted small">
-                    Cole o código de convite de uma carteira familiar para participar.
-                  </p>
-                  <form onSubmit={joinFamilyWalletSubmit} className="inline-form mt-12">
-                    <input
-                      type="text"
-                      placeholder="Digite o código (ex: FAM123)"
-                      value={familyJoinCode}
-                      onChange={(e) => setFamilyJoinCode(e.target.value)}
-                    />
-                    <button type="submit" className="btn-primary" disabled={busy}>
-                      Entrar
-                    </button>
-                  </form>
-                </div>
-              </div>
-
-              <div className="panel-card">
-                <h3>Membros ({members.length})</h3>
-                {members.length === 0 ? (
-                  <Empty>Nenhum membro listado.</Empty>
-                ) : (
-                  <div className="list-stack">
-                    {members.map((m) => (
-                      <div key={m.user_id} className="list-item-row">
-                        <div>
-                          <strong>
-                            {m.user_id === sessionUser.id ? "Você" : m.user_id}
-                          </strong>
-                          <div className="muted small">
-                            Função: {m.role || "membro"}
-                            {m.phone ? ` · Telefone: ${m.phone}` : ""}
-                          </div>
-                        </div>
+              <h3 className="mt-20">Membros ({members.length})</h3>
+              {members.length === 0 ? (
+                <Empty>Carregando membros...</Empty>
+              ) : (
+                <div className="list-stack">
+                  {members.map((m) => (
+                    <div key={m.user_id} className="tx-row">
+                      <div className="tx-info">
+                        <strong>
+                          {m.user_id === sessionUser.id ? "Você" : "Membro da família"}
+                        </strong>
+                        <span>
+                          {m.phone ? `Telefone: ${m.phone}` : "Telefone não cadastrado"}
+                        </span>
                       </div>
-                    ))}
+                      <span className="muted-small">
+                        {m.role || "Membro"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+
+        {/* AJUSTES (CÓDIGO DA FAMÍLIA, TEMA, METAS E TELEFONE WHATSAPP) */}
+        {activeView === "settings" && (
+          <>
+            <Header
+              title="Configurações"
+              subtitle="Código da família, aparência, limites mensais e base para WhatsApp."
+            />
+
+            <section className="card mb-20">
+              <h3>Código da família</h3>
+              <p className="muted-small">
+                Use este código para conectar outro aparelho ou membro à carteira.
+              </p>
+              <div className="invite-code-box">
+                <div>
+                  <span className="muted-small">Código ativo</span>
+                  <div className="invite-code-value">
+                    {walletMeta?.invite_code || "Não encontrado"}
                   </div>
+                </div>
+                {walletMeta?.invite_code && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(walletMeta.invite_code!);
+                      setCopiedCode(true);
+                      setNotice("Código da família copiado.");
+                      setTimeout(() => setCopiedCode(false), 2000);
+                    }}
+                  >
+                    {copiedCode ? <Check size={15} /> : <Copy size={15} />}
+                    <span>{copiedCode ? "Copiado" : "Copiar código"}</span>
+                  </button>
                 )}
               </div>
             </section>
-          )}
 
-          {activeView === "settings" && (
-            <section className="view-section">
-              <div className="view-header">
-                <h2>Ajustes da carteira</h2>
-              </div>
+            <section className="card">
+              <h3>Preferências e metas da carteira</h3>
+              <form onSubmit={handleSaveSettings} className="form-stack">
+                <div className="field">
+                  <label>Aparência</label>
+                  <div className="theme-switch-group">
+                    <button
+                      type="button"
+                      className={`chip-btn ${theme === "light" ? "active" : ""}`}
+                      onClick={() => toggleTheme("light")}
+                    >
+                      <Sun size={15} />
+                      <span>Tema original</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip-btn ${theme === "dark" ? "active" : ""}`}
+                      onClick={() => toggleTheme("dark")}
+                    >
+                      <Moon size={15} />
+                      <span>Tema preto</span>
+                    </button>
+                  </div>
+                </div>
 
-              <div className="panel-card">
-                <form onSubmit={saveSettings} className="stack-form">
-                  <label className="field-label">
-                    <span>Nome da carteira</span>
+                <div className="form-row">
+                  <div className="field">
+                    <label>Nome da carteira</label>
                     <input
-                      type="text"
                       value={walletNameInput}
                       onChange={(e) => setWalletNameInput(e.target.value)}
                     />
-                  </label>
-
-                  <div className="row-two">
-                    <label className="field-label">
-                      <span>Teto de gastos mensal (R$)</span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={expenseLimitInput}
-                        onChange={(e) => setExpenseLimitInput(e.target.value)}
-                      />
-                    </label>
-                    <label className="field-label">
-                      <span>Meta de entradas mensal (R$)</span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={incomeTargetInput}
-                        onChange={(e) => setIncomeTargetInput(e.target.value)}
-                      />
-                    </label>
                   </div>
-
-                  <div className="row-two">
-                    <label className="field-label">
-                      <span>Avisar contas com antecedência (dias)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={60}
-                        value={billAlertDaysInput}
-                        onChange={(e) => setBillAlertDaysInput(e.target.value)}
-                      />
-                    </label>
-                    <label className="field-label">
-                      <span>Seu telefone (opcional)</span>
-                      <input
-                        type="tel"
-                        placeholder="(44) 99999-9999"
-                        value={myPhoneInput}
-                        onChange={(e) => setMyPhoneInput(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <label className="check-label">
+                  <div className="field">
+                    <label>Seu WhatsApp (DDD + número — futuro bot)</label>
                     <input
-                      type="checkbox"
-                      checked={showAgentBannerInput}
-                      onChange={(e) => setShowAgentBannerInput(e.target.checked)}
+                      value={myPhoneInput}
+                      onChange={(e) => setMyPhoneInput(e.target.value)}
+                      placeholder="Ex: 44999999999"
                     />
-                    <span>Exibir faixa de alerta de contas próximas do vencimento</span>
-                  </label>
+                  </div>
+                </div>
 
-                  <button type="submit" className="btn-primary" disabled={busy}>
-                    Salvar ajustes
-                  </button>
-                </form>
-              </div>
+                <div className="form-row">
+                  <div className="field">
+                    <label>Teto mensal de despesas (R$)</label>
+                    <input
+                      value={expenseLimitInput}
+                      onChange={(e) => setExpenseLimitInput(e.target.value)}
+                      inputMode="decimal"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Meta mensal de receitas (R$)</label>
+                    <input
+                      value={incomeTargetInput}
+                      onChange={(e) => setIncomeTargetInput(e.target.value)}
+                      inputMode="decimal"
+                    />
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="field">
+                    <label>Avisar contas vencendo em (dias)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={billAlertDaysInput}
+                      onChange={(e) => setBillAlertDaysInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Faixa de resumo na Visão geral</label>
+                    <label className="checkbox-row mt-6">
+                      <input
+                        type="checkbox"
+                        checked={showAgentBannerInput}
+                        onChange={(e) => setShowAgentBannerInput(e.target.checked)}
+                      />
+                      <span>Exibir aviso de resumo no topo</span>
+                    </label>
+                  </div>
+                </div>
+
+                <button type="submit" className="primary-btn" disabled={busy}>
+                  Salvar configurações
+                </button>
+              </form>
             </section>
-          )}
-        </main>
-      </div>
-
-      <style jsx global>{`
-        :root,
-        [data-theme="light"] {
-          --bg-app: #f2f8f4;
-          --bg-surface: #ffffff;
-          --bg-subtle: #e6f3ea;
-          --text-main: #0f2419;
-          --text-muted: #436150;
-          --border-color: #c6e2d0;
-          --dollar-primary: #15803d;
-          --dollar-primary-hover: #166534;
-          --dollar-soft: #dcfce7;
-          --dollar-text-on-soft: #14532d;
-          --danger: #b91c1c;
-          --danger-soft: #fee2e2;
-          --warn: #b45309;
-          --warn-soft: #fef3c7;
-        }
-
-        [data-theme="dark"] {
-          --bg-app: #0b1410;
-          --bg-surface: #122019;
-          --bg-subtle: #182b22;
-          --text-main: #ecfdf5;
-          --text-muted: #94b8a6;
-          --border-color: #244032;
-          --dollar-primary: #22c55e;
-          --dollar-primary-hover: #16a34a;
-          --dollar-soft: #133122;
-          --dollar-text-on-soft: #86efac;
-          --danger: #f87171;
-          --danger-soft: #3b1518;
-          --warn: #fbbf24;
-          --warn-soft: #38290c;
-        }
-
-        * {
-          box-sizing: border-box;
-        }
-
-        html,
-        body {
-          margin: 0;
-          padding: 0;
-          background: var(--bg-app);
-          color: var(--text-main);
-          font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-            sans-serif;
-          overflow-x: hidden;
-        }
-
-        .app-shell {
-          min-height: 100vh;
-          display: flex;
-          width: 100%;
-          max-width: 100vw;
-          overflow-x: hidden;
-        }
-
-        .sidebar {
-          width: 248px;
-          flex-shrink: 0;
-          background: var(--bg-surface);
-          border-right: 1px solid var(--border-color);
-          padding: 20px 14px;
-          display: flex;
-          flex-direction: column;
-          justify-content: space-between;
-          gap: 16px;
-        }
-
-        .brand-block {
-          padding: 0 8px;
-        }
-
-        .brand-title {
-          font-weight: 700;
-          font-size: 1.05rem;
-          color: var(--dollar-primary);
-        }
-
-        .brand-sub {
-          font-size: 0.78rem;
-          color: var(--text-muted);
-          word-break: break-all;
-          margin-top: 2px;
-        }
-
-        .nav-list {
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-
-        .nav-item {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          width: 100%;
-          padding: 10px 12px;
-          border-radius: 10px;
-          border: none;
-          background: transparent;
-          color: var(--text-main);
-          font-size: 0.92rem;
-          cursor: pointer;
-          text-align: left;
-          transition: background 0.15s ease, color 0.15s ease;
-        }
-
-        .nav-item:hover {
-          background: var(--bg-subtle);
-        }
-
-        .nav-item.active {
-          background: var(--dollar-soft);
-          color: var(--dollar-text-on-soft);
-          font-weight: 600;
-        }
-
-        .sidebar-footer {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-          border-top: 1px solid var(--border-color);
-          padding-top: 12px;
-        }
-
-        .main-column {
-          flex: 1;
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-        }
-
-        .mobile-header {
-          display: none;
-        }
-
-        .mobile-nav {
-          display: none;
-        }
-
-        .content-area {
-          width: 100%;
-          max-width: 1180px;
-          margin: 0 auto;
-          padding: 20px 24px 28px;
-        }
-
-        .top-alerts-stack {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          margin-bottom: 14px;
-        }
-
-        .top-alert-bar {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 14px;
-          border-radius: 12px;
-          font-size: 0.88rem;
-          font-weight: 500;
-        }
-
-        .top-alert-bar.warning {
-          background: var(--warn-soft);
-          color: var(--warn);
-          border: 1px solid var(--warn);
-        }
-
-        .top-alert-bar.danger {
-          background: var(--danger-soft);
-          color: var(--danger);
-          border: 1px solid var(--danger);
-        }
-
-        .view-section {
-          display: flex;
-          flex-direction: column;
-          gap: 18px;
-        }
-
-        .view-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 12px;
-        }
-
-        .view-header h2 {
-          margin: 0;
-          font-size: 1.45rem;
-        }
-
-        .stats-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-          gap: 14px;
-        }
-
-        .stat-card,
-        .panel-card {
-          background: var(--bg-surface);
-          border: 1px solid var(--border-color);
-          border-radius: 14px;
-          padding: 18px;
-          min-width: 0;
-        }
-
-        .stat-top {
-          font-size: 0.84rem;
-          color: var(--text-muted);
-          font-weight: 500;
-        }
-
-        .stat-value {
-          font-size: 1.5rem;
-          font-weight: 700;
-          margin-top: 6px;
-        }
-
-        .stat-value.positive,
-        .amount-badge.positive {
-          color: var(--dollar-primary);
-        }
-
-        .stat-value.negative,
-        .amount-badge.negative {
-          color: var(--danger);
-        }
-
-        .stat-detail {
-          font-size: 0.8rem;
-          color: var(--text-muted);
-          margin-top: 6px;
-        }
-
-        .two-col-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 16px;
-        }
-
-        .goals-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-          gap: 16px;
-        }
-
-        .tx-form-grid {
-          display: grid;
-          grid-template-columns: 140px 170px minmax(0, 1fr) 150px auto;
-          gap: 10px;
-        }
-
-        .row-two {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 10px;
-        }
-
-        .row-three {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 10px;
-        }
-
-        .row-checks {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 16px;
-        }
-
-        .stack-form {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-
-        .inline-form {
-          display: flex;
-          gap: 8px;
-          min-width: 0;
-        }
-
-        .inline-form input {
-          flex: 1;
-          min-width: 0;
-        }
-
-        input,
-        select {
-          width: 100%;
-          min-width: 0;
-          padding: 10px 12px;
-          border-radius: 10px;
-          border: 1px solid var(--border-color);
-          background: var(--bg-subtle);
-          color: var(--text-main);
-          font-size: 0.92rem;
-        }
-
-        input:focus,
-        select:focus {
-          outline: 2px solid var(--dollar-primary);
-          outline-offset: 1px;
-        }
-
-        button {
-          font-family: inherit;
-        }
-
-        .btn-primary,
-        .btn-secondary,
-        .btn-ghost,
-        .chip-btn,
-        .link-btn {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          border-radius: 10px;
-          font-size: 0.9rem;
-          font-weight: 600;
-          cursor: pointer;
-          transition: opacity 0.15s ease, background 0.15s ease;
-        }
-
-        .btn-primary {
-          background: var(--dollar-primary);
-          color: #ffffff;
-          border: none;
-          padding: 10px 16px;
-        }
-
-        .btn-primary:hover:not(:disabled) {
-          background: var(--dollar-primary-hover);
-        }
-
-        .btn-secondary {
-          background: var(--dollar-soft);
-          color: var(--dollar-text-on-soft);
-          border: 1px solid var(--border-color);
-          padding: 10px 14px;
-        }
-
-        .btn-ghost {
-          background: transparent;
-          color: var(--text-main);
-          border: 1px solid var(--border-color);
-          padding: 8px 10px;
-        }
-
-        .btn-ghost:hover {
-          background: var(--bg-subtle);
-        }
-
-        .btn-ghost.listening {
-          background: var(--danger-soft);
-          color: var(--danger);
-          border-color: var(--danger);
-        }
-
-        .small-btn {
-          padding: 6px 10px;
-          font-size: 0.8rem;
-        }
-
-        .full-width {
-          width: 100%;
-        }
-
-        .link-btn {
-          background: none;
-          border: none;
-          color: var(--dollar-primary);
-          padding: 4px;
-          text-decoration: underline;
-        }
-
-        .filter-group,
-        .quick-prompts {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-        }
-
-        .chip-btn {
-          background: var(--bg-surface);
-          color: var(--text-main);
-          border: 1px solid var(--border-color);
-          padding: 7px 12px;
-          font-size: 0.82rem;
-          font-weight: 500;
-        }
-
-        .chip-btn.active {
-          background: var(--dollar-soft);
-          color: var(--dollar-text-on-soft);
-          border-color: var(--dollar-primary);
-          font-weight: 600;
-        }
-
-        .list-stack,
-        .category-list {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-
-        .list-item,
-        .list-item-row {
-          padding: 12px;
-          border-radius: 10px;
-          background: var(--bg-subtle);
-        }
-
-        .list-item-row,
-        .list-item-main {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          flex-wrap: wrap;
-        }
-
-        .row-actions {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-
-        .progress-track {
-          width: 100%;
-          height: 8px;
-          border-radius: 999px;
-          background: var(--border-color);
-          overflow: hidden;
-        }
-
-        .progress-fill {
-          height: 100%;
-          background: var(--dollar-primary);
-          border-radius: 999px;
-        }
-
-        .progress-fill.warn {
-          background: var(--warn);
-        }
-
-        .status-pill,
-        .tag-badge {
-          display: inline-block;
-          padding: 4px 10px;
-          border-radius: 999px;
-          font-size: 0.76rem;
-          font-weight: 600;
-          background: var(--dollar-soft);
-          color: var(--dollar-text-on-soft);
-        }
-
-        .status-pill.warning {
-          background: var(--warn-soft);
-          color: var(--warn);
-        }
-
-        .status-pill.overdue {
-          background: var(--danger-soft);
-          color: var(--danger);
-        }
-
-        .notice-banner {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding: 12px 16px;
-          border-radius: 12px;
-          margin-bottom: 14px;
-          font-size: 0.9rem;
-          background: var(--dollar-soft);
-          color: var(--dollar-text-on-soft);
-          border: 1px solid var(--dollar-primary);
-        }
-
-        .chat-card {
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-        }
-
-        .chat-messages {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-          max-height: 440px;
-          overflow-y: auto;
-          padding-right: 4px;
-        }
-
-        .chat-bubble {
-          max-width: 85%;
-          padding: 12px 14px;
-          border-radius: 14px;
-          white-space: pre-wrap;
-          line-height: 1.45;
-          font-size: 0.92rem;
-        }
-
-        .user-bubble {
-          align-self: flex-end;
-          background: var(--dollar-primary);
-          color: #ffffff;
-        }
-
-        .assistant-bubble {
-          align-self: flex-start;
-          background: var(--bg-subtle);
-          color: var(--text-main);
-          border: 1px solid var(--border-color);
-        }
-
-        .chat-input-row {
-          display: flex;
-          gap: 8px;
-          align-items: center;
-        }
-
-        .invite-box {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          flex-wrap: wrap;
-        }
-
-        .invite-code {
-          background: var(--bg-subtle);
-          padding: 10px 14px;
-          border-radius: 8px;
-          font-size: 1rem;
-          font-weight: 700;
-          color: var(--dollar-primary);
-        }
-
-        .field-label {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-          font-size: 0.85rem;
-          font-weight: 600;
-        }
-
-        .check-label {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 0.88rem;
-          cursor: pointer;
-        }
-
-        .check-label input[type="checkbox"] {
-          width: auto;
-        }
-
-        .empty-state {
-          padding: 20px;
-          text-align: center;
-          color: var(--text-muted);
-          font-size: 0.9rem;
-        }
-
-        .muted {
-          color: var(--text-muted);
-        }
-
-        .small {
-          font-size: 0.8rem;
-        }
-
-        .mt-8 {
-          margin-top: 8px;
-        }
-
-        .mt-12 {
-          margin-top: 12px;
-        }
-
-        .auth-box {
-          width: 100%;
-          max-width: 420px;
-          margin: 48px auto;
-          background: var(--bg-surface);
-          border: 1px solid var(--border-color);
-          border-radius: 16px;
-          padding: 24px;
-        }
-
-        .auth-header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-        }
-
-        .auth-header h1 {
-          margin: 0;
-          font-size: 1.35rem;
-          color: var(--dollar-primary);
-        }
-
-        .auth-switch {
-          margin-top: 12px;
-          text-align: center;
-        }
-
-        @media (max-width: 900px) {
-          .sidebar {
-            display: none;
-          }
-
-          .mobile-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 12px 16px;
-            background: var(--bg-surface);
-            border-bottom: 1px solid var(--border-color);
-            position: sticky;
-            top: 0;
-            z-index: 20;
-          }
-
-          .mobile-header-actions {
-            display: flex;
-            gap: 8px;
-          }
-
-          .mobile-nav {
-            display: flex;
-            gap: 8px;
-            overflow-x: auto;
-            padding: 10px 16px;
-            background: var(--bg-surface);
-            border-bottom: 1px solid var(--border-color);
-            -webkit-overflow-scrolling: touch;
-            scrollbar-width: none;
-          }
-
-          .mobile-nav::-webkit-scrollbar {
-            display: none;
-          }
-
-          .mobile-nav-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            white-space: nowrap;
-            flex-shrink: 0;
-            padding: 7px 12px;
-            border-radius: 999px;
-            border: 1px solid var(--border-color);
-            background: var(--bg-subtle);
-            color: var(--text-main);
-            font-size: 0.82rem;
-            font-weight: 500;
-            cursor: pointer;
-          }
-
-          .mobile-nav-pill.active {
-            background: var(--dollar-primary);
-            color: #ffffff;
-            border-color: var(--dollar-primary);
-          }
-
-          .content-area {
-            padding: 16px;
-          }
-
-          .two-col-grid,
-          .tx-form-grid,
-          .row-two,
-          .row-three {
-            grid-template-columns: 1fr;
-          }
-
-          .chat-bubble {
-            max-width: 94%;
-          }
-        }
-      `}</style>
+          </>
+        )}
+      </main>
+
+      <style jsx global>{styles}</style>
     </div>
   );
 }
+
+const styles = `
+  :root,
+  [data-theme="light"] {
+    --bg: #f8f9fa;
+    --surface: #ffffff;
+    --surface-subtle: #f1f3f5;
+    --border: #e5e7eb;
+    --border-strong: #d1d5db;
+    --text: #111827;
+    --text-secondary: #374151;
+    --text-muted: #6b7280;
+    --primary: #18181b;
+    --primary-hover: #27272a;
+    --primary-text: #ffffff;
+    --positive: #15803d;
+    --positive-bg: #f0fdf4;
+    --negative: #b91c1c;
+    --negative-bg: #fef2f2;
+    --warning: #b45309;
+    --warning-bg: #fffbeb;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+
+  [data-theme="dark"] {
+    --bg: #09090b;
+    --surface: #121215;
+    --surface-subtle: #1c1c21;
+    --border: #27272a;
+    --border-strong: #3f3f46;
+    --text: #f4f4f5;
+    --text-secondary: #d4d4d8;
+    --text-muted: #a1a1aa;
+    --primary: #f4f4f5;
+    --primary-hover: #e4e4e7;
+    --primary-text: #09090b;
+    --positive: #4ade80;
+    --positive-bg: rgba(74, 222, 128, 0.08);
+    --negative: #f87171;
+    --negative-bg: rgba(248, 113, 113, 0.08);
+    --warning: #fbbf24;
+    --warning-bg: rgba(251, 191, 36, 0.08);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+
+  * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .stat-value,
+  .tx-amount,
+  .bill-amount,
+  .invite-code-value {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: 236px 1fr;
+    min-height: 100vh;
+  }
+
+  .sidebar {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 20px 12px;
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+
+  .brandmark {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--primary);
+    color: var(--primary-text);
+    font-weight: 700;
+    font-size: 14px;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .brand h1 {
+    font-size: 15px;
+    margin: 0;
+    font-weight: 700;
+  }
+
+  .brand p {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin: 2px 0 0;
+  }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+  }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 11px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .nav-item:hover {
+    background: var(--surface-subtle);
+    color: var(--text);
+  }
+
+  .nav-item.active {
+    background: var(--surface-subtle);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+
+  .sidebar-footer {
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .main-content {
+    padding: 28px 32px;
+    max-width: 1140px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  .page-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+
+  .page-heading h1 {
+    font-size: 23px;
+    margin: 3px 0;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .page-heading p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .theme-toggle-btn,
+  .user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .theme-toggle-btn {
+    cursor: pointer;
+  }
+
+  .user-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 180px;
+  }
+
+  .agent-banner {
+    width: 100%;
+    padding: 12px 15px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    border-left-width: 3px;
+    background: var(--surface);
+    font-size: 13.5px;
+  }
+
+  .agent-banner.agent-positive {
+    border-left-color: var(--positive);
+  }
+
+  .agent-banner.agent-alert {
+    border-left-color: var(--negative);
+    background: var(--negative-bg);
+  }
+
+  .agent-banner.agent-warning {
+    border-left-color: var(--warning);
+    background: var(--warning-bg);
+  }
+
+  .agent-banner-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  .agent-link {
+    background: none;
+    border: none;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 0;
+  }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+
+  .split-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+  }
+
+  .card,
+  .stat-card,
+  .auth-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .card h3,
+  .card h4 {
+    margin: 0 0 12px;
+    font-size: 15.5px;
+    font-weight: 600;
+  }
+
+  .card-head-inline {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .card-head-inline h3 {
+    margin: 0;
+  }
+
+  .stat-top {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .stat-value {
+    font-size: 23px;
+    font-weight: 700;
+    margin: 6px 0 4px;
+  }
+
+  .stat-detail {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .positive {
+    color: var(--positive);
+  }
+
+  .negative {
+    color: var(--negative);
+  }
+
+  .danger-text {
+    color: var(--negative);
+  }
+
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .form-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .field label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  input,
+  select,
+  textarea {
+    width: 100%;
+    height: 39px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+
+  input:focus,
+  select:focus {
+    border-color: var(--border-strong);
+  }
+
+  .primary-btn {
+    height: 39px;
+    padding: 0 15px;
+    border-radius: 8px;
+    border: none;
+    background: var(--primary);
+    color: var(--primary-text);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .primary-btn:hover {
+    background: var(--primary-hover);
+  }
+
+  .secondary-btn {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .secondary-btn:hover {
+    background: var(--surface-subtle);
+  }
+
+  .link-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .link-btn:hover {
+    color: var(--text);
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .icon-btn:hover {
+    background: var(--surface-subtle);
+  }
+
+  .list-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .tx-row,
+  .bill-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: var(--surface-subtle);
+  }
+
+  .tx-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .tx-info strong {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  .tx-info span {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .tx-amount,
+  .bill-amount {
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .tx-actions-group,
+  .bill-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .filter-group,
+  .theme-switch-group,
+  .preset-row,
+  .quick-prompts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .theme-switch-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .chip-btn {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .chip-btn.active {
+    background: var(--primary);
+    color: var(--primary-text);
+    border-color: var(--primary);
+    font-weight: 600;
+  }
+
+  .limit-item {
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .limit-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .progress-track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.25s ease;
+  }
+
+  .progress-fill.danger {
+    background: var(--negative);
+  }
+
+  .progress-fill.positive-fill {
+    background: var(--positive);
+  }
+
+  .goal-deposit-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .badge-inline {
+    margin-left: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .maint-alerts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+
+  .maint-pill {
+    padding: 11px 13px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12.5px;
+  }
+
+  .maint-pill.status-warning {
+    background: var(--warning-bg);
+    border-color: var(--warning);
+  }
+
+  .maint-pill.status-overdue {
+    background: var(--negative-bg);
+    border-color: var(--negative);
+  }
+
+  .maint-pill-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .flex-box {
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: var(--surface-subtle);
+  }
+
+  .flex-tip {
+    margin: 8px 0 0;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .invite-code-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .invite-code-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    margin-top: 2px;
+  }
+
+  .chat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .chat-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 440px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .chat-bubble {
+    max-width: 82%;
+    padding: 11px 14px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+
+  .user-bubble {
+    align-self: flex-end;
+    background: var(--primary);
+    color: var(--primary-text);
+  }
+
+  .assistant-bubble {
+    align-self: flex-start;
+    background: var(--surface-subtle);
+    color: var(--text);
+  }
+
+  .chat-input-bar {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .send-btn {
+    width: auto;
+    padding: 0 14px;
+  }
+
+  .active-mic {
+    border-color: var(--negative);
+    color: var(--negative);
+  }
+
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .checkbox-row input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+  }
+
+  .notice-bar,
+  .notice {
+    padding: 10px 14px;
+    border-radius: 9px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .notice-bar button {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  .empty-state {
+    padding: 20px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+    background: var(--surface-subtle);
+    border-radius: 9px;
+  }
+
+  .muted-small {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .muted-row {
+    opacity: 0.65;
+  }
+
+  .mt-6 { margin-top: 6px; }
+  .mt-12 { margin-top: 12px; }
+  .mt-16 { margin-top: 16px; }
+  .mt-20 { margin-top: 20px; }
+  .mb-20 { margin-bottom: 20px; }
+
+  .auth-screen {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+
+  .auth-card {
+    width: 100%;
+    max-width: 400px;
+  }
+
+  .auth-intro h2 {
+    margin: 0 0 4px;
+    font-size: 19px;
+  }
+
+  .auth-intro p {
+    margin: 0 0 16px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .text-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    cursor: pointer;
+    margin-top: 12px;
+    width: 100%;
+    text-align: center;
+  }
+
+  .separator {
+    text-align: center;
+    margin: 16px 0;
+    font-size: 11px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+  }
+
+  /* Celular (até 768px) */
+  @media (max-width: 768px) {
+    .app-shell {
+      grid-template-columns: 1fr;
+      padding-bottom: 72px;
+    }
+
+    .sidebar {
+      position: fixed;
+      top: auto;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 64px;
+      z-index: 50;
+      flex-direction: row;
+      align-items: center;
+      padding: 4px 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-right: none;
+      border-top: 1px solid var(--border);
+    }
+
+    .brand,
+    .sidebar-footer {
+      display: none;
+    }
+
+    .nav-list {
+      flex-direction: row;
+      gap: 4px;
+      flex: none;
+    }
+
+    .nav-item {
+      flex-direction: column;
+      justify-content: center;
+      width: auto;
+      min-width: 66px;
+      padding: 5px 8px;
+      gap: 3px;
+      font-size: 10.5px;
+      box-shadow: none !important;
+    }
+
+    .main-content {
+      padding: 16px 14px;
+    }
+
+    .page-heading {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .header-right {
+      justify-content: space-between;
+      width: 100%;
+    }
+
+    .stats-grid,
+    .split-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .tx-row,
+    .bill-row,
+    .invite-code-box {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .tx-actions-group,
+    .bill-right {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .chat-bubble {
+      max-width: 92%;
+    }
+
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+      height: 43px;
+    }
+  }
+`;
