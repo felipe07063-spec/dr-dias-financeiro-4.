@@ -3788,8 +3788,46 @@ const styles = `
   }
 
   input:focus,
-  select:focus {
+  select:focus,
+  textarea:focus {
     border-color: var(--border-strong);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-strong) 22%, transparent);
+  }
+
+  /* Mantém todos os campos no mesmo padrão visual do tema ativo. */
+  [data-theme="light"] input,
+  [data-theme="light"] select,
+  [data-theme="light"] textarea {
+    color-scheme: light;
+    background-color: #ffffff !important;
+    color: #111827 !important;
+    border-color: #d1d5db;
+  }
+
+  [data-theme="light"] input::placeholder,
+  [data-theme="light"] textarea::placeholder {
+    color: #6b7280 !important;
+    opacity: 1;
+  }
+
+  [data-theme="light"] select option {
+    background: #ffffff;
+    color: #111827;
+  }
+
+  [data-theme="dark"] input,
+  [data-theme="dark"] select,
+  [data-theme="dark"] textarea {
+    color-scheme: dark;
+    background-color: #121215 !important;
+    color: #f4f4f5 !important;
+    border-color: #3f3f46;
+  }
+
+  [data-theme="dark"] input::placeholder,
+  [data-theme="dark"] textarea::placeholder {
+    color: #a1a1aa !important;
+    opacity: 1;
   }
 
   .primary-btn {
@@ -4228,6 +4266,12 @@ const styles = `
   }
 
   /* Celular (até 768px) */
+  @media (max-width: 1100px) {
+    .split-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   @media (max-width: 768px) {
     .app-shell {
       grid-template-columns: 1fr;
