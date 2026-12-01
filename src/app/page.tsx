@@ -142,6 +142,7 @@ const navItems: { id: ViewId; label: string; emoji: string }[] = [
 ];
 
 export default function Home() {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [sessionUser, setSessionUser] = useState<Profile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [email, setEmail] = useState("");
@@ -189,12 +190,24 @@ export default function Home() {
 
   useEffect(() => {
     try {
-      const savedTheme = window.localStorage.getItem("dr_dias_theme_v1");
-      if (savedTheme === "dark" || savedTheme === "light") {
-        document.documentElement.setAttribute("data-theme", savedTheme);
-      }
-    } catch {}
+      const savedTheme = window.localStorage.getItem("financeiro_dias_theme");
+      if (savedTheme === "dark" || savedTheme === "light") setTheme(savedTheme);
+    } catch {
+      // Mantém o tema claro se o armazenamento estiver indisponível.
+    }
   }, []);
+
+  function toggleTheme() {
+    setTheme((current) => {
+      const next = current === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem("financeiro_dias_theme", next);
+      } catch {
+        // A troca visual continua funcionando mesmo sem armazenamento.
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     try {
@@ -912,14 +925,14 @@ export default function Home() {
           </div>
         )}
 
-        <div className="user-chip">
-          <span className="user-avatar">✦</span>
-          <span>{sessionUser?.email || "Minha família"}</span>
-          <button type="button" className="theme-toggle" onClick={() => {
-            const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-            document.documentElement.setAttribute("data-theme", next);
-            try { window.localStorage.setItem("dr_dias_theme_v1", next); } catch {}
-          }}>Tema ◐</button>
+        <div className="heading-actions">
+          <button type="button" className="theme-toggle" onClick={toggleTheme} aria-label="Alternar tema">
+            {theme === "dark" ? "☀ Claro" : "◐ Escuro"}
+          </button>
+          <div className="user-chip">
+            <span className="user-avatar">✦</span>
+            <span>{sessionUser?.email || "Minha família"}</span>
+          </div>
         </div>
       </div>
     );
@@ -1087,7 +1100,7 @@ export default function Home() {
   const activeWalletTitle = walletMeta?.name || settings.walletDisplayName;
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-theme={theme}>
       <aside className="sidebar">
         <div className="brand sidebar-brand">
           <div className="brandmark">V</div>
@@ -2078,44 +2091,23 @@ const styles = `
   :root {
     --bg-canvas: #f7f7f8;
     --bg-surface: #ffffff;
-    --bg-soft: #f0f0f1;
+    --bg-soft: #eeeeef;
     --bg-emerald-soft: #f1f1f2;
-    --bg-mint-soft: #f5f5f5;
+    --bg-mint-soft: #f4f4f5;
     --ink-primary: #111113;
     --ink-secondary: #3f3f46;
     --ink-muted: #71717a;
-    --emerald-primary: #18181b;
-    --emerald-vivid: #3f3f46;
-    --emerald-dark: #27272a;
-    --emerald-deep: #18181b;
-    --forest-dark: #27272a;
+    --emerald-primary: #27272a;
+    --emerald-vivid: #52525b;
+    --emerald-dark: #18181b;
+    --emerald-deep: #27272a;
+    --forest-dark: #18181b;
     --mint-accent: #52525b;
-    --emerald-glow: rgba(0, 0, 0, 0.12);
+    --emerald-glow: rgba(24, 24, 27, 0.12);
     --border-emerald: #d4d4d8;
     --border-card: #e4e4e7;
     --danger: #dc2626;
     --danger-bg: #fef2f2;
-  }
-
-  [data-theme="dark"] {
-    --bg-canvas: #09090b;
-    --bg-surface: #121215;
-    --bg-soft: #1c1c21;
-    --bg-emerald-soft: #1c1c21;
-    --bg-mint-soft: #1c1c21;
-    --ink-primary: #f4f4f5;
-    --ink-secondary: #d4d4d8;
-    --ink-muted: #a1a1aa;
-    --emerald-primary: #f4f4f5;
-    --emerald-vivid: #e4e4e7;
-    --emerald-dark: #d4d4d8;
-    --emerald-deep: #f4f4f5;
-    --forest-dark: #e4e4e7;
-    --mint-accent: #d4d4d8;
-    --emerald-glow: rgba(255,255,255,0.08);
-    --border-emerald: #3f3f46;
-    --border-card: #27272a;
-    --danger-bg: rgba(248,113,113,0.08);
   }
 
   * {
@@ -2144,8 +2136,8 @@ const styles = `
     justify-content: center;
     padding: 24px;
     background:
-      radial-gradient(circle at top right, rgba(24, 24, 27, 0.07), transparent 45%),
-      radial-gradient(circle at bottom left, rgba(24, 24, 27, 0.04), transparent 50%),
+      radial-gradient(circle at top right, rgba(16, 185, 129, 0.16), transparent 45%),
+      radial-gradient(circle at bottom left, rgba(20, 184, 166, 0.12), transparent 50%),
       var(--bg-canvas);
   }
 
@@ -2624,18 +2616,6 @@ const styles = `
     line-height: 1.4;
     font-weight: 600;
     color: var(--ink-primary);
-  }
-
-  .theme-toggle {
-    border: 1px solid var(--border-card);
-    background: var(--bg-soft);
-    color: var(--ink-primary);
-    border-radius: 999px;
-    padding: 7px 10px;
-    font-size: 11px;
-    font-weight: 800;
-    cursor: pointer;
-    white-space: nowrap;
   }
 
   .user-chip {
@@ -3363,27 +3343,78 @@ const styles = `
     }
   }
 
+  /* Tema escuro monocromático, preservando as classes e funções do app atual. */
+  .app-shell[data-theme="dark"] {
+    --bg-canvas: #09090b;
+    --bg-surface: #111113;
+    --bg-soft: #1c1c1f;
+    --bg-emerald-soft: #1c1c1f;
+    --bg-mint-soft: #202024;
+    --ink-primary: #f4f4f5;
+    --ink-secondary: #d4d4d8;
+    --ink-muted: #a1a1aa;
+    --emerald-primary: #e4e4e7;
+    --emerald-vivid: #d4d4d8;
+    --emerald-dark: #f4f4f5;
+    --emerald-deep: #f4f4f5;
+    --forest-dark: #e4e4e7;
+    --mint-accent: #a1a1aa;
+    --emerald-glow: rgba(255, 255, 255, 0.08);
+    --border-emerald: #3f3f46;
+    --border-card: #2b2b30;
+    --danger-bg: rgba(220, 38, 38, 0.12);
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+  }
 
-  /* Ajustes gerais para manter o layout consistente em telas grandes e pequenas */
-  html, body { width: 100%; max-width: 100%; overflow-x: hidden; }
-  .app-shell { min-height: 100vh; width: 100%; }
-  .main-area { min-width: 0; width: 100%; }
-  .page-heading, .stats-grid, .dashboard-grid, .quick-actions, .history-grid { min-width: 0; }
-  img, svg, video, canvas { max-width: 100%; }
+  .app-shell[data-theme="dark"] .sidebar,
+  .app-shell[data-theme="dark"] .surface,
+  .app-shell[data-theme="dark"] .stat-card,
+  .app-shell[data-theme="dark"] .user-chip,
+  .app-shell[data-theme="dark"] .mobile-header,
+  .app-shell[data-theme="dark"] .mobile-pill,
+  .app-shell[data-theme="dark"] input,
+  .app-shell[data-theme="dark"] select,
+  .app-shell[data-theme="dark"] textarea {
+    background-color: var(--bg-surface);
+    color: var(--ink-primary);
+    border-color: var(--border-card);
+  }
+
+  .heading-actions { display: flex; align-items: center; gap: 10px; }
+  .theme-toggle {
+    min-height: 36px; padding: 0 12px; border: 1px solid var(--border-card);
+    border-radius: 10px; background: var(--bg-surface); color: var(--ink-primary);
+    font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+
+  html, body { max-width: 100%; overflow-x: hidden; }
+  .app-shell, .main-area, .dashboard-grid, .surface, .page-heading { min-width: 0; }
   input, select, textarea, button { max-width: 100%; }
+  .transaction-row, .compact-row, .bill-row, .mini-stat { min-width: 0; }
+  .transaction-left, .compact-info, .tx-info { min-width: 0; overflow-wrap: anywhere; }
+
   @media (max-width: 820px) {
-    .main-area { padding-left: 14px; padding-right: 14px; }
-    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-    .stat-card { min-width: 0; padding: 14px; }
-    .stat-value { overflow-wrap: anywhere; }
-    .mobile-nav-strip { max-width: 100%; -webkit-overflow-scrolling: touch; }
-    .page-heading h1 { font-size: clamp(24px, 7vw, 32px); }
-    .form-grid, .two-column, .content-grid { grid-template-columns: minmax(0, 1fr) !important; }
+    .main-area { width: 100%; min-width: 0; padding: 16px 14px 32px; }
+    .page-heading { gap: 12px; }
+    .heading-actions { width: 100%; justify-content: space-between; }
+    .user-chip { min-width: 0; max-width: calc(100% - 100px); }
+    .user-chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dashboard-grid, .quick-actions, .expense-category-grid, .history-grid { grid-template-columns: minmax(0, 1fr); }
+    .form-row, .chat-form { grid-template-columns: minmax(0, 1fr); flex-wrap: wrap; }
+    .chat-form input { min-width: 0; width: 100%; }
+    .transaction-row, .bill-row { flex-wrap: wrap; }
   }
+
   @media (max-width: 480px) {
+    .main-area { padding-left: 10px; padding-right: 10px; }
     .stats-grid { grid-template-columns: minmax(0, 1fr); }
-    .auth-screen { padding: 14px; }
-    .auth-card { padding: 22px 18px; border-radius: 18px; }
-    .mobile-header .brand h1 { font-size: 16px; }
+    .surface, .stat-card { padding: 14px; }
+    .page-heading h1 { font-size: 23px; }
+    .mobile-nav-strip { margin-left: -2px; margin-right: -2px; }
+    .mobile-pill { flex: 0 0 auto; }
+    .transaction-actions, .bill-right { width: 100%; flex-wrap: wrap; }
   }
+
 `;
