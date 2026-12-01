@@ -872,7 +872,7 @@ export default function Home() {
     return (
       <div className="page-heading">
         <div className="heading-main">
-          <div className="eyebrow">DR DIAS · EMERALD EXECUTIVE</div>
+          <div className="eyebrow">DR DIAS</div>
           <h1>{title}</h1>
           <p>{subtitle}</p>
         </div>
@@ -1079,7 +1079,6 @@ export default function Home() {
           <div className="brandmark">V</div>
           <div>
             <h1>DR DIAS</h1>
-            <p>ESMERALDA & BRANCO</p>
           </div>
         </div>
 
@@ -1129,8 +1128,7 @@ export default function Home() {
             <div className="brandmark">V</div>
             <div>
               <h1>DR DIAS</h1>
-              <p>ESMERALDA & BRANCO</p>
-            </div>
+              </div>
           </div>
           <button
             type="button"
