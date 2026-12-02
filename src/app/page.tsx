@@ -426,7 +426,7 @@ export default function Home() {
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const [chatHistory, setChatHistory] = useState<AdvisorMessage[]>([
+  const [chatHistory, setChatHistory] = useState<AdvisorChatMessage[]>([
     {
       role: "assistant",
       text: "Oi! Já estou acompanhando seus lançamentos, metas e o Gol G4. Pode me perguntar onde cortar gastos, o que investir no curto ou longo prazo, ou pedir para eu lançar um gasto ou abastecimento.",
@@ -1587,7 +1587,7 @@ export default function Home() {
       const promptText = (customText ?? message).trim();
       if (!promptText || assistantLoading) return;
 
-      const userMsg: AdvisorMessage = { role: "user", text: promptText };
+      const userMsg: AdvisorChatMessage = { role: "user", text: promptText };
       const nextHistory = [...chatHistory, userMsg];
       setChatHistory(nextHistory);
       if (!customText) setMessage("");
