@@ -426,7 +426,7 @@ export default function Home() {
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const [chatHistory, setChatHistory] = useState<AdvisorChatMessage[]>([
+  const [chatHistory, setChatHistory] = useState<AdvisorMessage[]>([
     {
       role: "assistant",
       text: "Oi! Já estou acompanhando seus lançamentos, metas e o Gol G4. Pode me perguntar onde cortar gastos, o que investir no curto ou longo prazo, ou pedir para eu lançar um gasto ou abastecimento.",
@@ -1587,7 +1587,7 @@ export default function Home() {
       const promptText = (customText ?? message).trim();
       if (!promptText || assistantLoading) return;
 
-      const userMsg: AdvisorChatMessage = { role: "user", text: promptText };
+      const userMsg: AdvisorMessage = { role: "user", text: promptText };
       const nextHistory = [...chatHistory, userMsg];
       setChatHistory(nextHistory);
       if (!customText) setMessage("");
@@ -2055,13 +2055,33 @@ export default function Home() {
                               {tx.category} · {formatDateBR(tx.created_at)}
                             </span>
                           </div>
-                          <div
-                            className={`row-amount ${
-                              tx.kind === "income" ? "positive" : "negative"
-                            }`}
-                          >
-                            {tx.kind === "income" ? "+" : "-"}
-                            {money(Number(tx.amount))}
+                          <div className="row-actions">
+                            <span
+                              className={`row-amount ${
+                                tx.kind === "income" ? "positive" : "negative"
+                              }`}
+                            >
+                              {tx.kind === "income" ? "+" : "-"}
+                              {money(Number(tx.amount))}
+                            </span>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => editTransaction(tx)}
+                              title="Editar lançamento"
+                              aria-label={`Editar ${tx.description}`}
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={() => deleteTransaction(tx.id)}
+                              title="Excluir lançamento"
+                              aria-label={`Excluir ${tx.description}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -3008,14 +3028,19 @@ export default function Home() {
         }
 
         .app-shell {
+          width: 100%;
+          max-width: 100vw;
           min-height: 100vh;
           display: grid;
-          grid-template-columns: 248px minmax(0, 1fr);
+          grid-template-columns: minmax(220px, 248px) minmax(0, 1fr);
           background: var(--bg);
           color: var(--text);
+          overflow-x: clip;
         }
 
         .sidebar {
+          width: 100%;
+          min-width: 0;
           background: var(--surface);
           border-right: 1px solid var(--border);
           padding: 18px 14px;
@@ -3098,9 +3123,12 @@ export default function Home() {
         }
 
         .main-area {
+          width: 100%;
+          max-width: 100%;
           min-width: 0;
           display: flex;
           flex-direction: column;
+          overflow-x: clip;
         }
 
         .topbar {
@@ -3136,9 +3164,10 @@ export default function Home() {
 
         .content-container {
           width: 100%;
-          max-width: 1240px;
+          max-width: 1440px;
+          min-width: 0;
           margin: 0 auto;
-          padding: 20px 24px 36px;
+          padding: 24px clamp(16px, 2.2vw, 32px) 40px;
         }
 
         .page-stack {
@@ -3155,9 +3184,15 @@ export default function Home() {
 
         .home-main-grid {
           display: grid;
-          grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+          grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
           gap: 18px;
           align-items: start;
+        }
+
+        .home-main-grid > *,
+        .stats-grid-3 > *,
+        .split-grid > * {
+          min-width: 0;
         }
 
         .split-grid {
@@ -3616,10 +3651,13 @@ export default function Home() {
 
         @media (max-width: 920px) {
           .app-shell {
-            grid-template-columns: 1fr;
+            width: 100%;
+            max-width: 100%;
+            grid-template-columns: minmax(0, 1fr);
           }
 
           .sidebar {
+            width: 100%;
             border-right: 0;
             border-bottom: 1px solid var(--border);
           }
