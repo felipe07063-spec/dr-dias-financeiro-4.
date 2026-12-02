@@ -35,7 +35,12 @@ import {
   Wrench,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { AdvisorMessage, AdvisorToolAction } from "@/lib/financial-advisor";
+import { AdvisorToolAction } from "@/lib/financial-advisor";
+
+type AdvisorChatMessage = {
+  role: "user" | "assistant";
+  text: string;
+};
 
 type Tx = {
   id: string;
